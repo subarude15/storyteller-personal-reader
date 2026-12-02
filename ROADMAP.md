@@ -20,7 +20,7 @@ Living board for Cursor, Hermes, and the Grok crew. **Update this file when tips
 - **Playtorio Fetcher** — user-managed Data Sources CRUD + high-priority RaveBookSearch adapter; formats → Explore Download/Import → Storyteller ingest. Persist metadata + public URLs in Playtorio library index; Settings → Data Sources; CLI + `GET /api/books` / `GET|PUT /api/settings/adapters`.
 - **TorBox Debrid** — Settings → Debrid Settings (API key in Keychain); More / Add Book → Import via TorBox/Magnet; resolve magnet → direct URL → Storyteller Tus upload (background toast).
 
-**Next:** Finish tonight → Story Timeline → soft Couldn't save server copy.
+**Next:** Story Timeline → soft polish leftovers.
 
 **Later:** External discover books you don’t have. No Playtorio scrape / DRM strip / Audible login path.
 
@@ -97,14 +97,14 @@ Living board for Cursor, Hermes, and the Grok crew. **Update this file when tips
 ## Next (strict order — do not reorder)
 
 ### After More like this + Explore smoke
-1. **Finish tonight** — Home quick win
+1. ~~**Finish tonight**~~ → Home Continue shows **Finish tonight** when the projected finish is today (accent caption)
 2. **Story Timeline** — distinctive ink+amp cut
-3. Soft: **Couldn't save server** copy anytime
+3. ~~Soft: **Couldn't save server** copy~~ → Distinct save/Keychain copy (≠ “Connection failed”)
 4. ~~Continue widget restore~~ → **smoke** tip `cc910d9` (PR #26)
 
 ### Soft UX polish (anytime)
 - Soft polish pack → **Shipped** (`b9b07ea` / PR #22)
-- Distinct **Couldn't save server** copy (≠ “Connection failed”) — still soft
+- Distinct **Couldn't save server** copy (≠ “Connection failed”) → **Shipped** with Finish tonight + Playtorio Linux CI
 
 ## Later / ideas (not blocking)
 
@@ -132,7 +132,10 @@ Strict order (Smokey / Nas-ty):
 
 **Cancelled (Josh 2026-09-16):** DSM/SMB/WebDAV folder dump — happy with Storyteller Import as-is.
 
-**Later toys (only if reordered):** Story Timeline; Finish tonight; Wrapped/heat map; series strip; Shortcuts Continue; widgets; second player.
+**Later toys (only if reordered):** Story Timeline; Wrapped/heat map; series strip; Shortcuts Continue; widgets; second player.
+
+### CI
+- [x] **Playtorio Linux CI** — `.github/workflows/playtorio-linux.yml` builds `playtorio-fetcher`, runs Linux Swift package tests, and `scripts/playtorio-smoke` on Ubuntu 24.04.
 ## Constraints
 
 - Keep `SilveranKit`; do not merge Enve tree (modules + AGPL only)

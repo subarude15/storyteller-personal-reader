@@ -898,6 +898,28 @@ struct ReadingMotivationTests {
         #expect(live.longest == 0)
     }
 
+    @Test func finishTonightCopyUsesLocalDayAndAccentCue() {
+        let now = date(2026, 11, 15, 20)
+        let tonight = ReadingMotivationFinishProjection.estimate(
+            date: date(2026, 11, 15, 22),
+            basis: "at your pace"
+        )
+        let later = ReadingMotivationFinishProjection.estimate(
+            date: date(2026, 11, 16, 10),
+            basis: "at your pace"
+        )
+        #expect(
+            ReadingMotivationFinishCopy.label(tonight, calendar: calendar, now: now)
+                == "Finish tonight · at your pace"
+        )
+        #expect(ReadingMotivationFinishCopy.isTonight(tonight, calendar: calendar, now: now))
+        #expect(!ReadingMotivationFinishCopy.isTonight(later, calendar: calendar, now: now))
+        #expect(ReadingMotivationFinishCopy.label(.finished) == "Finished")
+        let laterLabel = ReadingMotivationFinishCopy.label(later, calendar: calendar, now: now)
+        #expect(laterLabel.hasSuffix(" · at your pace"))
+        #expect(!laterLabel.hasPrefix("Finish tonight"))
+    }
+
     @Test func finishEstimateRequiresObservedPaceAndHandlesFinishedAndInvalidRates() {
         let now = date(2026, 11, 15, 14)
         let sessions = [

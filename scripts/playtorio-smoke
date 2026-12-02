@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Local / CI smoke for the Linux-buildable Playtorio fetcher slice.
+# Fails if build, health, settings round-trip, or empty library list break.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
+ROOT="${SCRIPT_DIR}/.."
+cd "${ROOT}"
+
+DATA="${PLAYTORIO_SMOKE_DATA:-${TMPDIR:-/tmp}/playtorio-smoke-$$}"
+BIN="${ROOT}/.build/debug/playtorio-fetcher"
+SETTINGS="${DATA}/settings.json"
+SERVER_LOG="${DATA}/server.log"
+
+pick_port() {
+    if [[ -n "${PLAYTORIO_SMOKE_PORT:-}" ]]; then
+        printf '%s\n' "${PLAYTORIO_SMOKE_PORT}"
+        return
+    fi
+    # Ephemeral free port so we never mutate a long-lived :8787 instance.
+    python3 - <<'PY'
+import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()
+PY
+}
+
+assert_port_free() {
+    local port="$1"
+    python3 - "$port" <<'PY'
+import socket, sys
+port = int(sys.argv[1])
+s = socket.socket()
+try:
+    s.bind(("127.0.0.1", port))
+except OSError as exc:
+    print(f"playtorio-smoke: port {port} is already in use ({exc})", file=sys.stderr)
+    sys.exit(1)
+finally:
+    s.close()
+PY
+}
+
+cleanup() {
+    if [[ -n "${SERVER_PID:-}" ]] && kill -0 "${SERVER_PID}" 2>/dev/null; then
+        kill "${SERVER_PID}" 2>/dev/null || true
+        wait "${SERVER_PID}" 2>/dev/null || true
+    fi
+    rm -rf "${DATA}"
+}
+trap cleanup EXIT
+
+mkdir -p "${DATA}"
+swift build --product playtorio-fetcher -j "${PLAYTORIO_SMOKE_JOBS:-2}"
+test -x "${BIN}"
+
+PORT="$(pick_port)"
+if [[ -z "${PORT}" ]]; then
+    echo "playtorio-smoke: could not pick a port" >&2
+    exit 1
+fi
+assert_port_free "${PORT}"
+
+"${BIN}" --serve --port "${PORT}" --settings "${SETTINGS}" >"${SERVER_LOG}" 2>&1 &
+SERVER_PID=$!
+
+health=""
+for _ in $(seq 1 40); do
+    if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+        echo "playtorio-smoke: server exited before ready" >&2
+        sed -n '1,80p' "${SERVER_LOG}" >&2 || true
+        exit 1
+    fi
+    if health="$(curl -fsS "http://127.0.0.1:${PORT}/health" 2>/dev/null)"; then
+        break
+    fi
+    sleep 0.25
+done
+
+if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+    echo "playtorio-smoke: server died after bind attempt" >&2
+    sed -n '1,80p' "${SERVER_LOG}" >&2 || true
+    exit 1
+fi
+test "${health}" = '{"ok":true}'
+
+# Seed an identifying marker into our settings dir before any adapter mutation.
+MARKER="smoke-marker-$$-$RANDOM"
+printf '%s\n' "${MARKER}" > "${DATA}/smoke.marker"
+
+adapters="$(curl -fsS "http://127.0.0.1:${PORT}/api/settings/adapters")"
+python3 - "${adapters}" <<'PY' > "${DATA}/put.json"
+import json, sys
+data = json.loads(sys.argv[1])
+assert isinstance(data, list) and len(data) >= 1, data
+ids = {row.get("id") for row in data}
+assert "audible-metadata" in ids, ids
+for row in data:
+    if row.get("id") == "libgen-catalog":
+        row["enabled"] = False
+    if row.get("id") == "audible-metadata":
+        row["priority"] = 15
+print(json.dumps(data))
+PY
+
+put_resp="$(curl -fsS -X PUT -H 'Content-Type: application/json' --data-binary @"${DATA}/put.json" \
+    "http://127.0.0.1:${PORT}/api/settings/adapters")"
+python3 - "${put_resp}" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+by = {row["id"]: row for row in data}
+assert by["libgen-catalog"]["enabled"] is False
+assert by["audible-metadata"]["priority"] == 15
+print("settings_ok")
+PY
+
+books="$(curl -fsS "http://127.0.0.1:${PORT}/api/books")"
+test "${books}" = '[]'
+
+# Mutations must land in this smoke DATA dir (our --settings path), not another process.
+test -f "${DATA}/settings.sqlite"
+test "$(cat "${DATA}/smoke.marker")" = "${MARKER}"
+python3 - "${DATA}" <<'PY'
+import json, os, sqlite3, sys
+root = sys.argv[1]
+sqlite_path = os.path.join(root, "settings.sqlite")
+con = sqlite3.connect(sqlite_path)
+rows = con.execute("select json from settings").fetchall()
+con.close()
+assert rows, "expected settings rows in smoke sqlite"
+found = False
+for (raw,) in rows:
+    cfg = json.loads(raw)
+    if cfg.get("id") == "audible-metadata":
+        assert cfg.get("priority") == 15, cfg
+        found = True
+    if cfg.get("id") == "libgen-catalog":
+        assert cfg.get("enabled") is False, cfg
+assert found, "audible-metadata missing from smoke sqlite"
+print("isolated_settings_ok")
+PY
+
+dry="$("${BIN}" --dry-run --settings "${SETTINGS}")"
+printf '%s\n' "${dry}" | grep -q 'adapter'
+
+if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+    echo "playtorio-smoke: server exited before completion" >&2
+    exit 1
+fi
+
+echo "PLAYTORIO_SMOKE_OK port=${PORT} pid=${SERVER_PID}"

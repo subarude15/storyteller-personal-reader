@@ -164,6 +164,37 @@ public enum ReadingMotivationFinishProjection: Equatable, Sendable {
     case estimate(date: Date, basis: String)
 }
 
+/// Home Continue copy for projected finish. “Finish tonight” when the estimate lands today.
+public enum ReadingMotivationFinishCopy {
+    public static func label(
+        _ projection: ReadingMotivationFinishProjection,
+        calendar: Calendar = .current,
+        now: Date = Date()
+    ) -> String {
+        switch projection {
+            case .finished:
+                return "Finished"
+            case .estimate(let date, let basis):
+                let local = ReadingMotivationCalculations.normalizedLocalCalendar(from: calendar)
+                if local.isDate(date, inSameDayAs: now) {
+                    return "Finish tonight · \(basis)"
+                }
+                return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
+                    + " · " + basis
+        }
+    }
+
+    public static func isTonight(
+        _ projection: ReadingMotivationFinishProjection,
+        calendar: Calendar = .current,
+        now: Date = Date()
+    ) -> Bool {
+        guard case .estimate(let date, _) = projection else { return false }
+        let local = ReadingMotivationCalculations.normalizedLocalCalendar(from: calendar)
+        return local.isDate(date, inSameDayAs: now)
+    }
+}
+
 public enum ReadingMotivationCalculations {
     /// Feature local-day math always uses Gregorian year/month/day identities while
     /// preserving the caller's time zone and week-start conventions.
