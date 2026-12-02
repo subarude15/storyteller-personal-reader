@@ -93,7 +93,9 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x scripts/playtorio-smoke
-          PLAYTORIO_SMOKE_PORT=8787 ./scripts/playtorio-smoke 2>&1 | tee playtorio-linux-smoke.log
+          # Leave PLAYTORIO_SMOKE_PORT unset so the script picks an ephemeral free port
+          # and refuses to mutate any pre-existing Playtorio process.
+          ./scripts/playtorio-smoke 2>&1 | tee playtorio-linux-smoke.log
 
       - name: Upload logs
         if: always()
