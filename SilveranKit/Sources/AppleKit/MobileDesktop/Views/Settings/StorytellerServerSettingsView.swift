@@ -825,12 +825,21 @@ struct BookSourceEditorView: View {
             return
                 "Could not save folder source. The selected folder may already belong to another source."
         }
-        guard let sourceID else { return "Couldn't save credentials (Keychain)" }
+        guard let sourceID else {
+            return "Couldn't save server. Keychain or disk write failed — try again."
+        }
         let storytellerStatus = await BookServiceActor.shared.connectionStatus(sourceID: sourceID)
         if case .error(let message) = storytellerStatus {
-            return message
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                let lower = trimmed.lowercased()
+                if lower.contains("connection failed") || lower == "failed" {
+                    return "Couldn't save server. Connection check failed after save — try Connect again."
+                }
+                return trimmed
+            }
         }
-        return "Connection failed."
+        return "Couldn't save server. Try again, or check Keychain access and disk space."
     }
 
     private func setFolderURL(_ url: URL) {

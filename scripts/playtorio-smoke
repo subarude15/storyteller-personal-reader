@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Local / CI smoke for the Linux-buildable Playtorio fetcher slice.
+# Fails if build, health, settings round-trip, or empty library list break.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
+ROOT="${SCRIPT_DIR}/.."
+cd "${ROOT}"
+
+PORT="${PLAYTORIO_SMOKE_PORT:-8787}"
+DATA="${PLAYTORIO_SMOKE_DATA:-${TMPDIR:-/tmp}/playtorio-smoke-$$}"
+BIN="${ROOT}/.build/debug/playtorio-fetcher"
+SETTINGS="${DATA}/settings.json"
+
+cleanup() {
+    if [[ -n "${SERVER_PID:-}" ]] && kill -0 "${SERVER_PID}" 2>/dev/null; then
+        kill "${SERVER_PID}" 2>/dev/null || true
+        wait "${SERVER_PID}" 2>/dev/null || true
+    fi
+    rm -rf "${DATA}"
+}
+trap cleanup EXIT
+
+mkdir -p "${DATA}"
+swift build --product playtorio-fetcher -j "${PLAYTORIO_SMOKE_JOBS:-2}"
+test -x "${BIN}"
+
+"${BIN}" --serve --port "${PORT}" --settings "${SETTINGS}" &
+SERVER_PID=$!
+
+health=""
+for _ in $(seq 1 40); do
+    if health="$(curl -fsS "http://127.0.0.1:${PORT}/health" 2>/dev/null)"; then
+        break
+    fi
+    sleep 0.25
+done
+test "${health}" = '{"ok":true}'
+
+adapters="$(curl -fsS "http://127.0.0.1:${PORT}/api/settings/adapters")"
+python3 - "${adapters}" <<'PY' > "${DATA}/put.json"
+import json, sys
+data = json.loads(sys.argv[1])
+assert isinstance(data, list) and len(data) >= 1, data
+ids = {row.get("id") for row in data}
+assert "audible-metadata" in ids, ids
+for row in data:
+    if row.get("id") == "libgen-catalog":
+        row["enabled"] = False
+    if row.get("id") == "audible-metadata":
+        row["priority"] = 15
+print(json.dumps(data))
+PY
+
+put_resp="$(curl -fsS -X PUT -H 'Content-Type: application/json' --data-binary @"${DATA}/put.json" \
+    "http://127.0.0.1:${PORT}/api/settings/adapters")"
+python3 - "${put_resp}" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+by = {row["id"]: row for row in data}
+assert by["libgen-catalog"]["enabled"] is False
+assert by["audible-metadata"]["priority"] == 15
+print("settings_ok")
+PY
+
+books="$(curl -fsS "http://127.0.0.1:${PORT}/api/books")"
+test "${books}" = '[]'
+
+dry="$("${BIN}" --dry-run --settings "${SETTINGS}")"
+printf '%s\n' "${dry}" | grep -q 'adapter'
+
+echo "PLAYTORIO_SMOKE_OK port=${PORT}"

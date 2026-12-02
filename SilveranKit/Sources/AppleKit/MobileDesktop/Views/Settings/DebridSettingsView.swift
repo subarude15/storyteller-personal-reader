@@ -93,7 +93,7 @@ public struct DebridSettingsView: View {
             statusMessage = hasStoredKey ? "TorBox API key saved." : "TorBox API key cleared."
         } catch {
             statusIsError = true
-            statusMessage = "Couldn't save to Keychain."
+            statusMessage = "Couldn't save TorBox key to Keychain. Try again, or check Keychain access."
         }
     }
 

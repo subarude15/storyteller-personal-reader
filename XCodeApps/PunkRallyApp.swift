@@ -537,9 +537,12 @@ private struct HomeTabView: View {
                             liveSnapshot: liveAudioSnapshot,
                             liveSnapshotObservedAt: liveAudioSnapshotObservedAt
                         ) {
-                            Text(projectedFinishLabel(projection))
-                                .font(.caption)
-                                .foregroundStyle(chrome.textMuted)
+                            let tonight = ReadingMotivationFinishCopy.isTonight(projection)
+                            Text(ReadingMotivationFinishCopy.label(projection))
+                                .font(tonight ? .caption.weight(.semibold) : .caption)
+                                .foregroundStyle(
+                                    tonight ? PunkRallyTheme.Accent.primary : chrome.textMuted
+                                )
                                 .lineLimit(2)
                         }
                     }
@@ -642,16 +645,6 @@ private struct HomeTabView: View {
         .padding(.vertical, 12)
         .background(chrome.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func projectedFinishLabel(_ projection: ReadingMotivationFinishProjection) -> String {
-        switch projection {
-            case .finished:
-                return "Finished"
-            case .estimate(let date, let basis):
-                return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
-                    + " · " + basis
-        }
     }
 
     private func playbackRate(for item: HomeMixedItem) -> Double? {

@@ -1,0 +1,107 @@
+name: Playtorio Linux
+
+on:
+  push:
+    branches: [main, punk-rally-ios, "cursor/**"]
+    paths:
+      - "Package.swift"
+      - "Package.resolved"
+      - ".swift-version"
+      - "playtorio-fetcher/**"
+      - "SilveranKit/Utilities/**"
+      - "SilveranKit/CSQLite/**"
+      - "SilveranKit/Tests/PlaytorioFetcherTests/**"
+      - "scripts/playtorio-smoke"
+      - "scripts/test"
+      - ".github/workflows/playtorio-linux.yml"
+  pull_request:
+    branches: [main, punk-rally-ios]
+    paths:
+      - "Package.swift"
+      - "Package.resolved"
+      - ".swift-version"
+      - "playtorio-fetcher/**"
+      - "SilveranKit/Utilities/**"
+      - "SilveranKit/CSQLite/**"
+      - "SilveranKit/Tests/PlaytorioFetcherTests/**"
+      - "scripts/playtorio-smoke"
+      - "scripts/test"
+      - ".github/workflows/playtorio-linux.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: playtorio-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SWIFT_VERSION: 6.2.4
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  linux:
+    name: Build, test, smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            binutils \
+            ca-certificates \
+            curl \
+            libcurl4-openssl-dev \
+            libsqlite3-dev \
+            libxml2-dev \
+            pkg-config \
+            python3 \
+            xz-utils \
+            zlib1g-dev
+
+      - name: Install Swift ${{ env.SWIFT_VERSION }}
+        run: |
+          set -euo pipefail
+          ARCH="$(uname -m)"
+          case "${ARCH}" in
+            x86_64) PLATFORM_SUFFIX="" ;;
+            aarch64|arm64) PLATFORM_SUFFIX="-aarch64" ;;
+            *) echo "unsupported arch: ${ARCH}" >&2; exit 1 ;;
+          esac
+          WEBDIR="https://download.swift.org/swift-${SWIFT_VERSION}-release/ubuntu2404${PLATFORM_SUFFIX}"
+          ARCHIVE="swift-${SWIFT_VERSION}-RELEASE-ubuntu24.04${PLATFORM_SUFFIX}.tar.gz"
+          curl -fL --retry 3 -o "/tmp/${ARCHIVE}" "${WEBDIR}/swift-${SWIFT_VERSION}-RELEASE/${ARCHIVE}"
+          sudo tar -xzf "/tmp/${ARCHIVE}" -C /opt
+          sudo ln -sfn "/opt/swift-${SWIFT_VERSION}-RELEASE-ubuntu24.04${PLATFORM_SUFFIX}" /opt/swift
+          sudo ln -sfn /opt/swift/usr/bin/swift /usr/local/bin/swift
+          sudo ln -sfn /opt/swift/usr/bin/swiftc /usr/local/bin/swiftc
+          swift --version
+
+      - name: Build playtorio-fetcher
+        run: swift build --product playtorio-fetcher -j 2
+
+      - name: Run Linux Swift package tests
+        run: |
+          set -euo pipefail
+          ./scripts/test -j 2 2>&1 | tee playtorio-linux-tests.log
+
+      - name: Smoke Playtorio HTTP API
+        run: |
+          set -euo pipefail
+          chmod +x scripts/playtorio-smoke
+          PLAYTORIO_SMOKE_PORT=8787 ./scripts/playtorio-smoke 2>&1 | tee playtorio-linux-smoke.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playtorio-linux-logs
+          path: |
+            playtorio-linux-tests.log
+            playtorio-linux-smoke.log
+          if-no-files-found: warn
+          retention-days: 14
