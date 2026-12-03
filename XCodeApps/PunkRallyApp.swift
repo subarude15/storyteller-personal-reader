@@ -229,6 +229,26 @@ public struct PunkRallyTabView: View {
                     }
                     _ = PodcastDownloadStore.shared.runOvernightPruneIfDue()
                     ContinueWidgetPublisher.consumePendingWidgetCommands()
+                    // Resume reading session if a non-audio card is open without live audio.
+                    if let card = PlayerPresenter.shared.card,
+                        card.data.resolvedAudiobookID == nil,
+                        card.data.category != .audio
+                    {
+                        let bookID = "\(card.data.metadata.id)"
+                        let bookTitle = card.data.metadata.title
+                        let isEbook = card.data.category == .ebook
+                        let medium = isEbook ? "ebook" : "readaloud"
+                        Task { @MainActor in
+                            if isEbook || (await AudioSessionActor.shared.currentSnapshot()?.isPlaying != true) {
+                                SessionTracker.shared.startSession(
+                                    kind: .reading,
+                                    mediaID: bookID,
+                                    mediaTitle: bookTitle,
+                                    medium: medium
+                                )
+                            }
+                        }
+                    }
                     // Background suspension can drop session-owned ticks; restore.
                     SessionTracker.shared.syncMotivationReconcileLoop()
                     Task { await ReadingMotivationStore.shared.refreshNotifications() }
@@ -242,6 +262,15 @@ public struct PunkRallyTabView: View {
                     Task { await PodcastSyncCoordinator.shared.syncNow(reason: "appActive") }
                     Task { await SettingsSyncCoordinator.shared.syncNow(reason: "appActive") }
                 } else if phase == .background {
+                    if SessionTracker.shared.activeSessionKind == .reading {
+                        // Locking/backgrounding ends reading sessions immediately so
+                        // locked-screen time is never counted and progress is persisted.
+                        SessionTracker.shared.endSession()
+                    } else {
+                        // Persist an active background listening checkpoint so an OS
+                        // suspension or termination never drops the session.
+                        SessionTracker.shared.checkpointActiveSession()
+                    }
                     #if os(iOS)
                     var backgroundTask: UIBackgroundTaskIdentifier = .invalid
                     backgroundTask = UIApplication.shared.beginBackgroundTask {

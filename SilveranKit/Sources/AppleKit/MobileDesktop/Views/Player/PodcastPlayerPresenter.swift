@@ -142,12 +142,6 @@ public final class PodcastPlayerPresenter {
             return false
         }
 
-        PunkRallyStatsEvents.sessionStart(
-            kind: "listening",
-            mediaID: "podcast/\(episode.id)",
-            mediaTitle: episode.title,
-            medium: "podcast"
-        )
         var startInfo: [String: Any] = [
             "episodeID": episode.id,
             "title": episode.title,

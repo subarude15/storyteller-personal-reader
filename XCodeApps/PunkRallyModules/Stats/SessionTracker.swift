@@ -27,6 +27,7 @@ final class SessionTracker {
     private let finishedKey = "punkRally.stats.finished.v1"
     private let streakDaysKey = "punkRally.stats.streakDays.v2"
     private let legacyStreakDaysKey = "punkRally.stats.streakDays.v1"
+    private let activeSessionKey = "punkRally.stats.activeSession.v1"
 
     private var sessions: [PRMediaSession] = []
     private var finished: [PRFinishedBook] = []
@@ -53,6 +54,10 @@ final class SessionTracker {
     }
 
     // MARK: - Public API
+
+    var activeSessionKind: PRMediaSession.Kind? {
+        activeSession?.kind
+    }
 
     var allSessions: [PRMediaSession] {
         sessions
@@ -123,6 +128,7 @@ final class SessionTracker {
         // Only record sessions of meaningful length (≥ 30 seconds).
         guard ReadingMotivationCalculations.isRecordableSession(duration: duration) else {
             activeSession = nil
+            clearActiveSessionCheckpoint()
             revision &+= 1
             stopMotivationCadenceLoopAndRefresh(publishStreak: false)
             return
@@ -134,14 +140,32 @@ final class SessionTracker {
         session.endProgress = progress
         sessions.append(session)
         activeSession = nil
+        clearActiveSessionCheckpoint()
 
         if let progress, progress >= 0.95 {
             recordFinished(mediaID: session.mediaID, mediaTitle: session.mediaTitle)
         }
         revision &+= 1
-        scheduleSave()
+        saveTask?.cancel()
+        persist()
         StatsSyncCoordinator.shared.scheduleSyncAfterLocalChange()
         stopMotivationCadenceLoopAndRefresh(publishStreak: true)
+    }
+
+    /// Persist a crash/termination recovery checkpoint for the live session.
+    /// Recovered into `sessions` on next launch if iOS kills the app before `endSession()`.
+    func checkpointActiveSession(now: Date = Date()) {
+        guard let active = activeSession else { return }
+        let duration = now.timeIntervalSince(active.startedAt)
+        guard ReadingMotivationCalculations.isRecordableSession(duration: duration) else {
+            return
+        }
+        var checkpoint = active
+        checkpoint.endedAt = now
+        checkpoint.durationSeconds = duration
+        if let data = try? JSONEncoder().encode(checkpoint) {
+            UserDefaults.standard.set(data, forKey: activeSessionKey)
+        }
     }
 
     /// Restart periodic motivation cadence when an active session survives
@@ -149,6 +173,7 @@ final class SessionTracker {
     func syncMotivationReconcileLoop() {
         if activeSession != nil {
             startMotivationCadenceLoopIfNeeded()
+            checkpointActiveSession()
             // Foreground restore: publish immediately if already retained.
             publishAuthoritativeStreakIfNeeded()
         } else {
@@ -309,6 +334,23 @@ final class SessionTracker {
             persist()
             defaults.removeObject(forKey: legacyStreakDaysKey)
         }
+        // Recover any session that was in progress when iOS suspended/terminated the app.
+        if let data = defaults.data(forKey: activeSessionKey) {
+            defaults.removeObject(forKey: activeSessionKey)
+            if let recovered = try? JSONDecoder().decode(PRMediaSession.self, from: data),
+                ReadingMotivationCalculations.isRecordableSession(
+                    duration: recovered.durationSeconds
+                ),
+                !sessions.contains(where: { $0.id == recovered.id })
+            {
+                sessions.append(recovered)
+                persist()
+            }
+        }
+    }
+
+    private func clearActiveSessionCheckpoint() {
+        UserDefaults.standard.removeObject(forKey: activeSessionKey)
     }
 
     private func scheduleSave() {
@@ -355,6 +397,8 @@ final class SessionTracker {
                 guard ReadingMotivationActiveSessionReconcilePolicy.shouldRunCadence(
                     hasActiveSession: self.activeSession != nil
                 ) else { return }
+                self.checkpointActiveSession()
+                self.revision &+= 1
                 // Authoritative streak at retention / day change — independent of reminders.
                 self.publishAuthoritativeStreakIfNeeded()
                 if ReadingMotivationActiveSessionReconcilePolicy.shouldReconcileNotificationsOnTick(
