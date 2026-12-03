@@ -50,14 +50,15 @@ public final class PlayerPresenter {
         if !isResolved {
             BookRecentStore.shared.record(data.metadata.id)
             NotificationCenter.default.post(name: .punkRallyHomeQueueDidChange, object: nil)
-            let statsKind = data.category == .ebook ? "reading" : "listening"
-            let medium = Self.statsMedium(for: data.category)
-            PunkRallyStatsEvents.sessionStart(
-                kind: statsKind,
-                mediaID: "\(data.metadata.id)",
-                mediaTitle: data.metadata.title,
-                medium: medium
-            )
+            if data.category != .audio {
+                let medium = Self.statsMedium(for: data.category)
+                PunkRallyStatsEvents.sessionStart(
+                    kind: "reading",
+                    mediaID: "\(data.metadata.id)",
+                    mediaTitle: data.metadata.title,
+                    medium: medium
+                )
+            }
             Task { await LastOpenBookStore.save(bookData: data) }
         } else {
             // Don't start a Stats session Continue can't reopen, but stop a previous Read

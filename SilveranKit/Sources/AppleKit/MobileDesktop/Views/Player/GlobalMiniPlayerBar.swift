@@ -16,6 +16,8 @@ final class AudioSessionMonitor {
     @ObservationIgnored private var coverBookID: BookID?
     @ObservationIgnored private var podcastCoverURL: URL?
     @ObservationIgnored private var foregroundObserver: NSObjectProtocol?
+    @ObservationIgnored private var activeListeningMediaID: String?
+    @ObservationIgnored private var activeListeningProgress: Double?
 
     private init() {}
 
@@ -27,6 +29,10 @@ final class AudioSessionMonitor {
                 Task { @MainActor in
                     AudioSessionMonitor.shared.apply(snapshot)
                 }
+            }
+            let initial = await AudioSessionActor.shared.currentSnapshot()
+            await MainActor.run {
+                AudioSessionMonitor.shared.apply(initial)
             }
         }
         foregroundObserver = NotificationCenter.default.addObserver(
@@ -41,16 +47,65 @@ final class AudioSessionMonitor {
         }
     }
 
-    private func apply(_ snapshot: AudioSessionSnapshot?) {
-        let hadSession = self.snapshot != nil
-        self.snapshot = snapshot
-        if hadSession, snapshot == nil {
-            PunkRallyStatsEvents.sessionEnd()
-            coverBookID = nil
-            podcastCoverURL = nil
-            coverImage = nil
-            return
+    private static func statsMedium(for kind: AudioSessionKind) -> String {
+        switch kind {
+            case .audiobook: return "audiobook"
+            case .readaloud: return "readaloud"
+            case .podcast: return "podcast"
         }
+    }
+
+    private func reconcileListeningSession(with snapshot: AudioSessionSnapshot?) {
+        if let snapshot, snapshot.isPlaying {
+            let isResolvedStream: Bool
+            if let card = PlayerPresenter.shared.card,
+                card.data.resolvedAudiobookID != nil,
+                case .audiobook(let bookID) = snapshot.kind,
+                bookID == card.data.metadata.id
+            {
+                isResolvedStream = true
+            } else {
+                isResolvedStream = false
+            }
+            if isResolvedStream {
+                if let previousID = activeListeningMediaID {
+                    activeListeningMediaID = nil
+                    activeListeningProgress = nil
+                    PunkRallyStatsEvents.sessionEnd(mediaID: previousID)
+                }
+                return
+            }
+
+            let mediaID = ReadingMotivationCalculations.audioMediaID(for: snapshot)
+            activeListeningProgress = snapshot.bookProgress
+            if activeListeningMediaID != mediaID {
+                if let previousID = activeListeningMediaID {
+                    PunkRallyStatsEvents.sessionEnd(mediaID: previousID)
+                }
+                activeListeningMediaID = mediaID
+                PunkRallyStatsEvents.sessionStart(
+                    kind: "listening",
+                    mediaID: mediaID,
+                    mediaTitle: snapshot.title ?? "Now Playing",
+                    medium: Self.statsMedium(for: snapshot.kind)
+                )
+            }
+        } else if let previousID = activeListeningMediaID {
+            let progress: Double?
+            if let snapshot, ReadingMotivationCalculations.audioMediaID(for: snapshot) == previousID {
+                progress = snapshot.bookProgress
+            } else {
+                progress = activeListeningProgress
+            }
+            activeListeningMediaID = nil
+            activeListeningProgress = nil
+            PunkRallyStatsEvents.sessionEnd(mediaID: previousID, progress: progress)
+        }
+    }
+
+    private func apply(_ snapshot: AudioSessionSnapshot?) {
+        self.snapshot = snapshot
+        reconcileListeningSession(with: snapshot)
         guard let snapshot else {
             coverBookID = nil
             podcastCoverURL = nil
