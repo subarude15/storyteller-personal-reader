@@ -239,7 +239,14 @@ public struct PunkRallyTabView: View {
                         let isEbook = card.data.category == .ebook
                         let medium = isEbook ? "ebook" : "readaloud"
                         Task { @MainActor in
-                            if isEbook || (await AudioSessionActor.shared.currentSnapshot()?.isPlaying != true) {
+                            let isAudioPlaying: Bool
+                            if isEbook {
+                                isAudioPlaying = false
+                            } else {
+                                isAudioPlaying =
+                                    await AudioSessionActor.shared.currentSnapshot()?.isPlaying == true
+                            }
+                            if !isAudioPlaying {
                                 SessionTracker.shared.startSession(
                                     kind: .reading,
                                     mediaID: bookID,
