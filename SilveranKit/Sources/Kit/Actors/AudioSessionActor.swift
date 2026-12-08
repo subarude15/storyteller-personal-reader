@@ -521,12 +521,10 @@ public actor AudioSessionActor {
                 podcastNowPlayingTask?.cancel()
                 podcastNowPlayingTask = nil
                 await publishPodcastState()
-                if podcastYouTubeVideoID != nil {
-                    NotificationCenter.default.post(
-                        name: Notification.Name("punkRallyPodcastShouldPersistProgress"),
-                        object: nil
-                    )
-                }
+                NotificationCenter.default.post(
+                    name: Notification.Name("punkRallyPodcastShouldPersistProgress"),
+                    object: nil
+                )
             case .interruptionEnded:
                 break
         }
@@ -1649,6 +1647,7 @@ public actor AudioSessionActor {
             // Covers Bluetooth route loss and AVAudioSession interruptions —
             // AudiobookActor pauses and notifies here.
             await syncProgress(reason: .userPausedPlayback)
+            await ProgressUploadManager.shared.enqueuePendingUploads()
         }
         await publishState(using: state)
     }

@@ -679,7 +679,7 @@ class EbookPlayerViewModel {
             "[EbookPlayerViewModel] App backgrounding - syncing progress (audio continues in background)"
         )
 
-        await progressManager?.syncProgressToServer(reason: .appBackgrounding)
+        await progressManager?.flushProgressForBackgrounding()
 
         debugLog("[EbookPlayerViewModel] Background sync complete")
     }

@@ -234,6 +234,7 @@ public final class MediaOverlayManager {
             Task {
                 progressManager?.recordPlaybackActivity()
                 await progressManager?.syncProgressToServer(reason: .userPausedPlayback)
+                await ProgressUploadManager.shared.enqueuePendingUploads()
             }
         }
 

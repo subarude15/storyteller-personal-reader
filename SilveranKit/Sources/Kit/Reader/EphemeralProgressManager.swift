@@ -57,8 +57,11 @@ public final class EphemeralProgressManager {
     public weak var mediaOverlayManager: MediaOverlayManager?
     private let settingsVM: any ReaderSettingsReading
 
-    /// When true, user is browsing freely without syncing progress (lockViewToAudio == false)
-    private var isFreeBrowseMode: Bool { !settingsVM.lockViewToAudio }
+    /// When true, user is browsing freely without syncing progress (lockViewToAudio == false).
+    /// Only applies to readaloud books with audio narration; plain ebooks always sync progress.
+    private var isFreeBrowseMode: Bool {
+        mediaOverlayManager?.hasMediaOverlay == true && !settingsVM.lockViewToAudio
+    }
     private var isScrollingMode: Bool { settingsVM.scrollingMode }
 
     /// Initial reading position (typ. from server sync)
@@ -98,6 +101,10 @@ public final class EphemeralProgressManager {
 
     /// Timestamp of last successful sync to server
     private var lastSyncedTimestamp: TimeInterval? = nil
+
+    /// Baseline PSA timestamp (ms) already accounted for by this session's initial seek,
+    /// format-switch handoff, or local syncs, so handleResume() only navigates on genuinely newer positions.
+    private var lastKnownPSATimestampMs: Double = 0
 
     /// Pending user nav sync reason (set when nav queued, used when nav confirmed in handleRelocated)
     private var pendingUserNavSyncReason: SyncReason? = nil
@@ -344,12 +351,12 @@ public final class EphemeralProgressManager {
                     ?? 0
 
                 // Intentional format switch must never fall through to stale PSA / metadata.
-                if !usingFormatSwitch, let bookID = self.bookID {
-                    if let psaProgress = await ProgressSyncActor.shared.getBookProgress(
-                        for: bookID
-                    ),
-                        let psaLocator = psaProgress.locator
-                    {
+                if let bookID = self.bookID {
+                    let psaProgress = await ProgressSyncActor.shared.getBookProgress(for: bookID)
+                    if let psaTs = psaProgress?.timestamp {
+                        self.lastKnownPSATimestampMs = max(self.lastKnownPSATimestampMs, psaTs)
+                    }
+                    if !usingFormatSwitch, let psaProgress, let psaLocator = psaProgress.locator {
                         debugLog("[EPM] Got locator from PSA (source: \(psaProgress.source))")
                         locatorToUse = psaLocator
                         progressionHint =
@@ -357,6 +364,10 @@ public final class EphemeralProgressManager {
                             ?? psaLocator.locations?.progression
                             ?? progressionHint
                     }
+                }
+                if usingFormatSwitch {
+                    let nowMs = floor(Date().timeIntervalSince1970 * 1000)
+                    self.lastKnownPSATimestampMs = max(self.lastKnownPSATimestampMs, nowMs)
                 }
 
                 debugLog(
@@ -849,7 +860,23 @@ public final class EphemeralProgressManager {
         pendingPageNav = nil
         cancelUserNavFallback()
 
-        if let mom = mediaOverlayManager {
+        if let reason = pendingUserNavSyncReason {
+            pendingUserNavSyncReason = nil
+            if let mom = mediaOverlayManager {
+                Task { @SilveranUIActor in
+                    let foundSMILMatch = await mom.handleUserNavEvent(
+                        section: section,
+                        page: page,
+                        totalPages: total,
+                    )
+                    self.recordActivity()
+                    self.scheduleDebouncedSync(reason: reason, useFragment: foundSMILMatch)
+                }
+            } else {
+                recordActivity()
+                scheduleDebouncedSync(reason: reason, useFragment: false)
+            }
+        } else if let mom = mediaOverlayManager {
             Task { @SilveranUIActor in
                 _ = await mom.handleUserNavEvent(section: section, page: page, totalPages: total)
             }
@@ -1415,8 +1442,9 @@ public final class EphemeralProgressManager {
 
         debugLog("[EPM] Sync result: \(result)")
 
-        if result == .success {
+        if result == .success || result == .queued {
             lastSyncedTimestamp = lastActivity
+            lastKnownPSATimestampMs = max(lastKnownPSATimestampMs, timestampMs)
             debugLog("[EPM] Updated lastSyncedTimestamp to \(lastActivity)")
         }
     }
@@ -1439,6 +1467,16 @@ public final class EphemeralProgressManager {
         let anchor = parts.count > 1 ? String(parts[1]) : nil
         let fragments = anchor.map { [$0] }
 
+        // While playing or backgrounded, WebView bookFraction can stay frozen at the
+        // pre-background page while SMIL audio advances; prefer audioBookFraction.
+        let useAudioFraction =
+            mediaOverlayManager?.isInBackground == true
+            || mediaOverlayManager?.isPlaying == true
+        let totalProgression =
+            useAudioFraction
+            ? (audioBookFraction ?? bookFraction)
+            : (bookFraction ?? audioBookFraction)
+
         return BookLocator(
             href: String(href),
             type: "application/xhtml+xml",
@@ -1447,7 +1485,7 @@ public final class EphemeralProgressManager {
                 fragments: fragments,
                 progression: chapterSeekBarValue,
                 position: nil,
-                totalProgression: bookFraction ?? audioBookFraction,
+                totalProgression: totalProgression,
                 cssSelector: nil as String?,
                 partialCfi: nil as String?,
                 domRange: nil as BookLocator.Locations.DomRange?,
@@ -1502,16 +1540,18 @@ public final class EphemeralProgressManager {
         }
 
         let localTimestampMs = (lastActivityTimestamp ?? 0) * 1000
-        guard psaTimestamp > localTimestampMs else {
+        let baselineTimestampMs = max(localTimestampMs, lastKnownPSATimestampMs)
+        guard psaTimestamp > baselineTimestampMs else {
             debugLog(
-                "[EPM] PSA position not newer (psa=\(psaTimestamp) <= local=\(localTimestampMs))"
+                "[EPM] PSA position not newer (psa=\(psaTimestamp) <= baseline=\(baselineTimestampMs))"
             )
             return
         }
 
         debugLog(
-            "[EPM] PSA has newer position (psa=\(psaTimestamp) > local=\(localTimestampMs)), navigating"
+            "[EPM] PSA has newer position (psa=\(psaTimestamp) > baseline=\(baselineTimestampMs)), navigating"
         )
+        lastKnownPSATimestampMs = psaTimestamp
         if let locator = psaProgress.locator {
             do {
                 try await commsBridge?.sendJsGoToLocatorCommand(locator: locator)
@@ -1522,12 +1562,27 @@ public final class EphemeralProgressManager {
         }
     }
 
+    /// Flush any pending debounced or unsettled user navigation when backgrounding.
+    public func flushProgressForBackgrounding() async {
+        debouncedSyncTask?.cancel()
+        debouncedSyncTask = nil
+        if pendingUserNavSyncReason != nil {
+            pendingUserNavSyncReason = nil
+            recordActivity()
+        }
+        await syncProgressToServer(reason: .appBackgrounding)
+    }
+
     /// Cleanup and perform final sync (call on deinit or window close)
     public func cleanup() async {
         debugLog("[EPM] Cleanup: performing final sync")
         stopPeriodicSync()
         debouncedSyncTask?.cancel()
         debouncedSyncTask = nil
+        if pendingUserNavSyncReason != nil {
+            pendingUserNavSyncReason = nil
+            recordActivity()
+        }
         await syncProgressToServer(reason: .userClosedBook)
     }
 }
