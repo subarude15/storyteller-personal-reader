@@ -1261,11 +1261,17 @@ private struct HomeTabView: View {
                 PodcastPlayerPresenter.shared.expandFromMiniPlayer()
                 return
             }
+            if PlayerPresenter.shared.card != nil {
+                return
+            }
             // Book / readaloud — re-present the player card when possible.
             if let bookData = await LastOpenBookStore.loadPlayerBookData() {
                 PlayerPresenter.shared.present(bookData)
                 return
             }
+        }
+        if PlayerPresenter.shared.card != nil {
+            return
         }
         await openMixedItem(mixedQueue.continueItem)
     }

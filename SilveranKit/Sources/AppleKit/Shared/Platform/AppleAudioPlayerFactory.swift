@@ -1,6 +1,9 @@
 #if canImport(AVFoundation)
 import AVFoundation
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 public enum AudioSessionError: Error, LocalizedError {
     case activationFailed
@@ -140,6 +143,32 @@ private func audioRouteChangeEvent(from notification: Notification) -> AudioPlay
             return .routeChanged(shouldPause: true)
         default:
             return nil
+    }
+}
+#endif
+
+#if os(iOS)
+/// Keeps the process alive briefly when a route loss (e.g. car turned off) or
+/// audio interruption pauses background playback so async progress persistence
+/// and background upload enqueueing can finish before iOS suspends the app.
+private func extendBackgroundExecutionForAudioPause(
+    name: String,
+    duration: Duration = .seconds(5),
+) {
+    Task { @MainActor in
+        var taskID: UIBackgroundTaskIdentifier = .invalid
+        taskID = UIApplication.shared.beginBackgroundTask(withName: name) {
+            if taskID != .invalid {
+                UIApplication.shared.endBackgroundTask(taskID)
+                taskID = .invalid
+            }
+        }
+        guard taskID != .invalid else { return }
+        try? await Task.sleep(for: duration)
+        if taskID != .invalid {
+            UIApplication.shared.endBackgroundTask(taskID)
+            taskID = .invalid
+        }
     }
 }
 #endif
@@ -308,6 +337,11 @@ actor AppleSMILAudioPlayer: AudioPlaying, AVPlayerProvidingPlaying {
                 guard let self, let event = audioInterruptionEvent(from: notification) else {
                     return
                 }
+                #if os(iOS)
+                if case .interruptionBegan = event {
+                    extendBackgroundExecutionForAudioPause(name: "SMILAudioInterruptionSync")
+                }
+                #endif
                 Task { await self.emit(event) }
             }
         )
@@ -321,6 +355,11 @@ actor AppleSMILAudioPlayer: AudioPlaying, AVPlayerProvidingPlaying {
                 guard let self, let event = audioRouteChangeEvent(from: notification) else {
                     return
                 }
+                #if os(iOS)
+                if case .routeChanged(let shouldPause) = event, shouldPause {
+                    extendBackgroundExecutionForAudioPause(name: "SMILAudioRouteChangeSync")
+                }
+                #endif
                 Task { await self.emit(event) }
             }
         )
@@ -433,6 +472,11 @@ actor AppleAudiobookAudioPlayer: AudioPlaying {
                 guard let self, let event = audioInterruptionEvent(from: notification) else {
                     return
                 }
+                #if os(iOS)
+                if case .interruptionBegan = event {
+                    extendBackgroundExecutionForAudioPause(name: "AudiobookInterruptionSync")
+                }
+                #endif
                 Task { await self.emit(event) }
             }
         )
@@ -446,6 +490,11 @@ actor AppleAudiobookAudioPlayer: AudioPlaying {
                 guard let self, let event = audioRouteChangeEvent(from: notification) else {
                     return
                 }
+                #if os(iOS)
+                if case .routeChanged(let shouldPause) = event, shouldPause {
+                    extendBackgroundExecutionForAudioPause(name: "AudiobookRouteChangeSync")
+                }
+                #endif
                 Task { await self.emit(event) }
             }
         )
