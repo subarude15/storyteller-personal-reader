@@ -1,5 +1,7 @@
+import Foundation
 import SilveranAppleKit
 import SilveranAppleWidgets
+import SilveranKit
 import SwiftUI
 import Testing
 
@@ -144,5 +146,123 @@ struct InkAmpAppThemeTests {
                 InkAmpPlayerMetrics.secondaryControlHitTarget,
             ) >= 44
         )
+    }
+
+    @Test func builtInPresetsMeetContrastStandards() {
+        #expect(InkAmpCustomAppTheme.builtInThemes.count >= 6)
+        #expect(InkAmpCustomAppTheme.classic.light.accent == InkAmpBrandPalette.carmin)
+        #expect(InkAmpCustomAppTheme.classic.dark.accent == InkAmpBrandPalette.tangerine)
+        for preset in InkAmpCustomAppTheme.builtInThemes {
+            let lightReport = preset.light.contrastReport()
+            let darkReport = preset.dark.contrastReport()
+            #expect(!lightReport.hasWarnings, "Light preset \(preset.name) contrast warning: \(lightReport.warningSummary ?? "")")
+            #expect(!darkReport.hasWarnings, "Dark preset \(preset.name) contrast warning: \(darkReport.warningSummary ?? "")")
+        }
+    }
+
+    @Test func contrastFixerRepairsUnreadableText() {
+        let badLight = AppThemePaletteHex(
+            background: "#FFFFFF",
+            surface: "#F5F7F6",
+            surfaceElevated: "#FFFFFF",
+            primaryText: "#EAEAEA",
+            secondaryText: "#F0F0F0",
+            accent: "#2563EB",
+            secondaryAccent: "#0EA5A4",
+        )
+        #expect(badLight.contrastReport().hasWarnings)
+        let fixed = badLight.fixingTextContrast(isDark: false)
+        #expect(!fixed.contrastReport().hasWarnings)
+    }
+
+    @Test func derivedCounterpartGeneratesReadableOppositeScheme() {
+        let light = InkAmpCustomAppTheme.forestMoss.light
+        let derivedDark = light.derivedCounterpart(toDark: true)
+        #expect(derivedDark.contrastReport().isPrimaryReadable)
+        #expect(derivedDark.contrastReport().isSecondaryReadable)
+
+        let dark = InkAmpCustomAppTheme.sunsetVinyl.dark
+        let derivedLight = dark.derivedCounterpart(toDark: false)
+        #expect(derivedLight.contrastReport().isPrimaryReadable)
+        #expect(derivedLight.contrastReport().isSecondaryReadable)
+    }
+
+    @Test func appThemeConfigResolvesCustomThemesAndDecodesLegacyConfig() throws {
+        let custom = InkAmpCustomAppTheme(
+            id: "custom.midnight-berry",
+            name: "Midnight Berry",
+            light: InkAmpCustomAppTheme.classic.light,
+            dark: AppThemePaletteHex(
+                background: "#120F16",
+                surface: "#1E1926",
+                surfaceElevated: "#2A2334",
+                primaryText: "#F5F0FA",
+                secondaryText: "#B4A8C4",
+                accent: "#C084FC",
+                secondaryAccent: "#38BDF8",
+            ),
+        )
+        let config = AppThemeConfig(
+            appearanceMode: .dark,
+            selectedThemeID: custom.id,
+            customThemes: [custom],
+            syncWidgetsWithAppTheme: true,
+        )
+        let global = SilveranGlobalConfig(appTheme: config)
+        let encoded = try JSONEncoder().encode(global)
+        let decoded = try JSONDecoder().decode(SilveranGlobalConfig.self, from: encoded)
+        #expect(decoded.appTheme == config)
+        #expect(decoded.appTheme.resolvedTheme.id == custom.id)
+
+        let resolvedDark = InkAmpAppTheme.resolve(for: .dark, config: decoded.appTheme)
+        #expect(resolvedDark.isDark)
+
+        // Legacy JSON without `appTheme` key must decode cleanly to defaults.
+        let legacyJSON = Data("{}".utf8)
+        let legacyDecoded = try JSONDecoder().decode(SilveranGlobalConfig.self, from: legacyJSON)
+        #expect(legacyDecoded.appTheme == AppThemeConfig())
+        #expect(legacyDecoded.appTheme.resolvedTheme.id == InkAmpCustomAppTheme.classicID)
+    }
+
+    @Test func widgetThemeSnapshotStorePublishesAndFallsBackWhenDisabled() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("inkamp-widget-theme-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let enabledConfig = AppThemeConfig(
+            appearanceMode: .system,
+            selectedThemeID: InkAmpCustomAppTheme.midnightOLED.id,
+            customThemes: [],
+            syncWidgetsWithAppTheme: true,
+        )
+        let published = WidgetThemeSnapshotStore.publish(
+            from: enabledConfig,
+            containerURL: tempDir,
+            reloadTimelines: false,
+        )
+        #expect(published)
+
+        let darkResolved = WidgetThemeSnapshotStore.resolvedWidgetPalette(
+            for: .dark,
+            containerURL: tempDir,
+        )
+        #expect(darkResolved.isCustomTheme)
+        #expect(darkResolved.accent == InkAmpCustomAppTheme.midnightOLED.dark.accent)
+        #expect(darkResolved.canvas == "#000000")
+
+        var disabledConfig = enabledConfig
+        disabledConfig.syncWidgetsWithAppTheme = false
+        WidgetThemeSnapshotStore.publish(
+            from: disabledConfig,
+            containerURL: tempDir,
+            reloadTimelines: false,
+        )
+        let fallback = WidgetThemeSnapshotStore.resolvedWidgetPalette(
+            for: .dark,
+            containerURL: tempDir,
+        )
+        #expect(!fallback.isCustomTheme)
+        #expect(fallback.accent == InkAmpBrandPalette.tangerine)
     }
 }

@@ -654,14 +654,37 @@ extension SettingsView {
 
 private struct PlayerAppearanceSettingsSection: View {
     @AppStorage(CoverTintSettings.enabledKey) private var coverTintEnabled = CoverTintSettings.defaultEnabled
+    private var themeManager = AppThemeManager.shared
 
     var body: some View {
+        Section {
+            NavigationLink {
+                AppThemesView()
+            } label: {
+                HStack(spacing: 12) {
+                    AppThemeSwatchBadge(theme: themeManager.selectedTheme)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("App Themes")
+                        Text(
+                            "\(themeManager.selectedTheme.name) · \(themeManager.appearanceMode.displayName)"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Text("Pick a preset or build your own palette in the Theme Studio. Syncs to Home Screen & CarPlay widgets.")
+        }
+
         Section {
             Toggle("Tint player from cover", isOn: $coverTintEnabled)
         } header: {
             Text("Player")
         } footer: {
-            Text("Uses the cover's color for player controls. Increase Contrast always uses the app accent. System Now Playing controls appear on the Lock Screen and Dynamic Island while listening.")
+            Text("Uses the cover's color for player controls. Increase Contrast always uses the app accent. System Now Playing controls appear on the Lock Screen, Dynamic Island, and CarPlay while listening.")
         }
     }
 }

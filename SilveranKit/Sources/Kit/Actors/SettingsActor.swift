@@ -12,6 +12,7 @@ public struct SilveranGlobalConfig: Codable, Equatable, Sendable {
     public var sync: Sync
     public var library: Library
     public var themes: Themes
+    public var appTheme: AppThemeConfig = AppThemeConfig()
     public var shelfarrBaseURL: String = ""
     public var shelfarrAPIToken: String = ""
     public var lazyLibrarianEnabled: Bool = false
@@ -42,6 +43,7 @@ public struct SilveranGlobalConfig: Codable, Equatable, Sendable {
         sync: Sync = Sync(),
         library: Library = Library(),
         themes: Themes = Themes(),
+        appTheme: AppThemeConfig = AppThemeConfig(),
     ) {
         self.reading = reading
         self.playback = playback
@@ -49,6 +51,7 @@ public struct SilveranGlobalConfig: Codable, Equatable, Sendable {
         self.sync = sync
         self.library = library
         self.themes = themes
+        self.appTheme = appTheme
     }
 
     public init(from decoder: Decoder) throws {
@@ -59,6 +62,7 @@ public struct SilveranGlobalConfig: Codable, Equatable, Sendable {
         sync = (try? container.decode(Sync.self, forKey: .sync)) ?? Sync()
         library = (try? container.decode(Library.self, forKey: .library)) ?? Library()
         themes = (try? container.decode(Themes.self, forKey: .themes)) ?? Themes()
+        appTheme = (try? container.decodeIfPresent(AppThemeConfig.self, forKey: .appTheme)) ?? AppThemeConfig()
         shelfarrBaseURL = (try? container.decode(String.self, forKey: .shelfarrBaseURL)) ?? ""
         shelfarrAPIToken = (try? container.decode(String.self, forKey: .shelfarrAPIToken)) ?? ""
         lazyLibrarianEnabled = (try? container.decode(Bool.self, forKey: .lazyLibrarianEnabled)) ?? false
@@ -97,7 +101,7 @@ public struct SilveranGlobalConfig: Codable, Equatable, Sendable {
     }
 
     private enum TopLevelCodingKeys: String, CodingKey {
-        case reading, playback, readingBar, sync, library, themes, shelfarrBaseURL, shelfarrAPIToken,
+        case reading, playback, readingBar, sync, library, themes, appTheme, shelfarrBaseURL, shelfarrAPIToken,
             lazyLibrarianEnabled, lazyLibrarianBaseURL, bookRequestProvider,
             bookSearchLANEnabled, bookSearchLANBaseURL, raveBSDRemoteURL, bookSearchDefaultProvider,
             prowlarrEnabled, prowlarrBaseURL, jackettEnabled, jackettBaseURL,
@@ -1090,6 +1094,15 @@ public actor SettingsActor {
             enabled: config.lazyLibrarianEnabled,
             baseURL: config.lazyLibrarianBaseURL,
         )
+    }
+
+    public func updateAppTheme(_ appTheme: AppThemeConfig) throws {
+        guard config.appTheme != appTheme else { return }
+        var updated = config
+        updated.appTheme = appTheme
+        config = updated
+        try persistCurrentConfig()
+        notifySettingsObservers()
     }
 
     /// Replaces the durable settings document from a validated encrypted backup.

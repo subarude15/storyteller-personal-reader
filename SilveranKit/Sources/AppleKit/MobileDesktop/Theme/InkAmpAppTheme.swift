@@ -1,5 +1,7 @@
 #if os(iOS) || os(macOS)
+import Observation
 import SilveranAppleWidgets
+import SilveranKit
 import SwiftUI
 
 /// App-shell visual theme for ink+amp (tabs, Home, Library chrome, mini-player).
@@ -15,8 +17,28 @@ public struct InkAmpAppTheme: Equatable {
         self.palette = InkAmpAppPalette(colorScheme: colorScheme)
     }
 
+    public init(colorScheme: ColorScheme, paletteHex: AppThemePaletteHex) {
+        self.colorScheme = colorScheme
+        self.palette = InkAmpAppPalette(hex: paletteHex, isDark: colorScheme == .dark)
+    }
+
     public static func resolve(for colorScheme: ColorScheme) -> InkAmpAppTheme {
         InkAmpAppTheme(colorScheme: colorScheme)
+    }
+
+    public static func resolve(
+        for colorScheme: ColorScheme,
+        preset: InkAmpCustomAppTheme,
+    ) -> InkAmpAppTheme {
+        let hex = preset.palette(isDark: colorScheme == .dark)
+        return InkAmpAppTheme(colorScheme: colorScheme, paletteHex: hex)
+    }
+
+    public static func resolve(
+        for colorScheme: ColorScheme,
+        config: AppThemeConfig,
+    ) -> InkAmpAppTheme {
+        resolve(for: colorScheme, preset: config.resolvedTheme)
     }
 
     public var isDark: Bool { colorScheme == .dark }
@@ -33,9 +55,10 @@ public struct InkAmpAppTheme: Equatable {
     public var divider: Color { palette.divider }
     public var border: Color { palette.border }
     public var destructive: Color { palette.destructive }
+    public var onAccentLabel: Color { palette.onAccentLabel }
 }
 
-/// Semantic color roles for app chrome. Hex brand values come from
+/// Semantic color roles for app chrome. Default hex brand values come from
 /// `InkAmpBrandPalette` / `InkAmpContinueWidgetPalette`.
 public struct InkAmpAppPalette: Equatable {
     public let background: Color
@@ -50,51 +73,42 @@ public struct InkAmpAppPalette: Equatable {
     public let divider: Color
     public let border: Color
     public let destructive: Color
+    public let onAccentLabel: Color
 
     public init(colorScheme: ColorScheme) {
-        switch colorScheme {
-            case .dark:
-                // Slightly deeper than Sea Grey for the page behind cards.
-                background = Self.color("#2E2E2E")
-                surface = Self.color(InkAmpBrandPalette.seaGrey)
-                surfaceElevated = Self.color("#454545")
-                primaryText = Self.color(InkAmpContinueWidgetPalette.Dark.primaryText)
-                secondaryText = Self.color(InkAmpContinueWidgetPalette.Dark.secondaryText)
-                tertiaryText = Self.color("#8A8A8A")
-                accent = Self.color(InkAmpBrandPalette.tangerine)
-                secondaryAccent = Self.color(InkAmpBrandPalette.leafGreen)
-                progress = Self.color(InkAmpBrandPalette.tangerine)
-                divider = Self.color("#4A4A4A")
-                border = Self.color("#525252")
-                destructive = Self.color("#E85A5A")
-            case .light:
-                background = Self.color(InkAmpBrandPalette.blanc)
-                // Blanc-family off-white — related to Blanc, not a warm paper cream.
-                surface = Self.color("#F5F7F6")
-                surfaceElevated = Self.color(InkAmpBrandPalette.blanc)
-                primaryText = Self.color(InkAmpContinueWidgetPalette.Light.primaryText)
-                secondaryText = Self.color(InkAmpContinueWidgetPalette.Light.secondaryText)
-                tertiaryText = Self.color("#8A8A8A")
-                accent = Self.color(InkAmpBrandPalette.carmin)
-                secondaryAccent = Self.color(InkAmpBrandPalette.aqua)
-                progress = Self.color(InkAmpBrandPalette.carmin)
-                divider = Self.color("#E6E8E7")
-                border = Self.color("#D8DCDA")
-                destructive = Self.color(InkAmpBrandPalette.carmin)
-            @unknown default:
-                background = Self.color(InkAmpBrandPalette.blanc)
-                surface = Self.color("#F5F7F6")
-                surfaceElevated = Self.color(InkAmpBrandPalette.blanc)
-                primaryText = Self.color(InkAmpContinueWidgetPalette.Light.primaryText)
-                secondaryText = Self.color(InkAmpContinueWidgetPalette.Light.secondaryText)
-                tertiaryText = Self.color("#8A8A8A")
-                accent = Self.color(InkAmpBrandPalette.carmin)
-                secondaryAccent = Self.color(InkAmpBrandPalette.aqua)
-                progress = Self.color(InkAmpBrandPalette.carmin)
-                divider = Self.color("#E6E8E7")
-                border = Self.color("#D8DCDA")
-                destructive = Self.color(InkAmpBrandPalette.carmin)
-        }
+        let resolved = Hex.resolve(for: colorScheme)
+        background = Self.color(resolved.background)
+        surface = Self.color(resolved.surface)
+        surfaceElevated = Self.color(resolved.surfaceElevated)
+        primaryText = Self.color(resolved.primaryText)
+        secondaryText = Self.color(resolved.secondaryText)
+        tertiaryText = Self.color(resolved.tertiaryText)
+        accent = Self.color(resolved.accent)
+        secondaryAccent = Self.color(resolved.secondaryAccent)
+        progress = Self.color(resolved.progress)
+        divider = Self.color(resolved.divider)
+        border = Self.color(resolved.border)
+        destructive = Self.color(resolved.destructive)
+        onAccentLabel = Self.color(
+            InkAmpCustomAppTheme.classic.palette(isDark: colorScheme == .dark).resolvedOnAccentLabel
+        )
+    }
+
+    public init(hex: AppThemePaletteHex, isDark: Bool) {
+        let resolved = Hex.resolve(isDark: isDark, paletteHex: hex)
+        background = Self.color(resolved.background)
+        surface = Self.color(resolved.surface)
+        surfaceElevated = Self.color(resolved.surfaceElevated)
+        primaryText = Self.color(resolved.primaryText)
+        secondaryText = Self.color(resolved.secondaryText)
+        tertiaryText = Self.color(resolved.tertiaryText)
+        accent = Self.color(resolved.accent)
+        secondaryAccent = Self.color(resolved.secondaryAccent)
+        progress = Self.color(resolved.progress)
+        divider = Self.color(resolved.divider)
+        border = Self.color(resolved.border)
+        destructive = Self.color(resolved.destructive)
+        onAccentLabel = Self.color(hex.resolvedOnAccentLabel)
     }
 
     /// Hex strings used by tests / alignment checks (no Color bridging).
@@ -148,6 +162,26 @@ public struct InkAmpAppPalette: Equatable {
                     return resolve(for: .light)
             }
         }
+
+        public static func resolve(
+            isDark: Bool,
+            paletteHex: AppThemePaletteHex,
+        ) -> Hex {
+            Hex(
+                background: paletteHex.background,
+                surface: paletteHex.surface,
+                surfaceElevated: paletteHex.surfaceElevated,
+                primaryText: paletteHex.primaryText,
+                secondaryText: paletteHex.secondaryText,
+                tertiaryText: paletteHex.resolvedTertiaryText(isDark: isDark),
+                accent: paletteHex.accent,
+                secondaryAccent: paletteHex.secondaryAccent,
+                progress: paletteHex.resolvedProgress,
+                divider: paletteHex.resolvedDivider(isDark: isDark),
+                border: paletteHex.resolvedBorder(isDark: isDark),
+                destructive: paletteHex.resolvedDestructive(isDark: isDark),
+            )
+        }
     }
 
     private static func color(_ hex: String) -> Color {
@@ -167,6 +201,159 @@ public enum InkAmpMetrics {
     public static let minHitTarget: CGFloat = 44
 }
 
+/// Live app-chrome theme controller backed by `SettingsActor` and mirrored to the
+/// shared App Group for Home Screen and CarPlay widgets.
+@MainActor
+@Observable
+public final class AppThemeManager {
+    public static let shared = AppThemeManager()
+
+    public private(set) var config: AppThemeConfig = AppThemeConfig()
+
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var observerID: UUID?
+
+    private init() {}
+
+    public var appearanceMode: AppAppearanceMode { config.appearanceMode }
+    public var selectedTheme: InkAmpCustomAppTheme { config.resolvedTheme }
+    public var allThemes: [InkAmpCustomAppTheme] { config.allThemes }
+    public var customThemes: [InkAmpCustomAppTheme] { config.customThemes }
+    public var syncWidgetsWithAppTheme: Bool { config.syncWidgetsWithAppTheme }
+
+    public var preferredColorScheme: ColorScheme? {
+        switch config.appearanceMode {
+            case .system: return nil
+            case .light: return .light
+            case .dark: return .dark
+        }
+    }
+
+    public func theme(for colorScheme: ColorScheme) -> InkAmpAppTheme {
+        InkAmpAppTheme.resolve(for: colorScheme, config: config)
+    }
+
+    public func start() {
+        guard !started else { return }
+        started = true
+        Task {
+            await reloadFromSettings(reloadWidgets: false)
+            observerID = await SettingsActor.shared.request_notify {
+                Task { @MainActor in
+                    await AppThemeManager.shared.reloadFromSettings(reloadWidgets: true)
+                }
+            }
+        }
+    }
+
+    public func reloadFromSettings(reloadWidgets: Bool = true) async {
+        let loaded = await SettingsActor.shared.config.appTheme
+        let changed = loaded != config
+        config = loaded
+        if changed || !reloadWidgets {
+            WidgetThemeSnapshotStore.publish(from: loaded, reloadTimelines: reloadWidgets)
+        }
+    }
+
+    public func setAppearanceMode(_ mode: AppAppearanceMode) {
+        guard config.appearanceMode != mode else { return }
+        var next = config
+        next.appearanceMode = mode
+        applyAndPersist(next, reloadWidgets: false)
+    }
+
+    public func selectTheme(id: String) {
+        guard config.allThemes.contains(where: { $0.id == id }),
+            config.selectedThemeID != id
+        else { return }
+        var next = config
+        next.selectedThemeID = id
+        applyAndPersist(next, reloadWidgets: true)
+    }
+
+    public func setSyncWidgets(_ enabled: Bool) {
+        guard config.syncWidgetsWithAppTheme != enabled else { return }
+        var next = config
+        next.syncWidgetsWithAppTheme = enabled
+        applyAndPersist(next, reloadWidgets: true)
+    }
+
+    @discardableResult
+    public func saveCustomTheme(_ theme: InkAmpCustomAppTheme, selectAfterSave: Bool = true) -> InkAmpCustomAppTheme {
+        var sanitized = theme
+        let trimmedName = sanitized.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        sanitized.name = trimmedName.isEmpty ? "Custom Theme" : trimmedName
+        sanitized.isBuiltIn = false
+
+        var next = config
+        if let index = next.customThemes.firstIndex(where: { $0.id == sanitized.id }) {
+            next.customThemes[index] = sanitized
+        } else {
+            next.customThemes.append(sanitized)
+        }
+        if selectAfterSave {
+            next.selectedThemeID = sanitized.id
+        }
+        applyAndPersist(next, reloadWidgets: true)
+        return sanitized
+    }
+
+    @discardableResult
+    public func duplicateTheme(_ source: InkAmpCustomAppTheme, selectAfterDuplicate: Bool = false) -> InkAmpCustomAppTheme {
+        let baseName = source.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existingNames = Set(config.allThemes.map(\.name))
+        var candidate = "\(baseName) Copy"
+        var counter = 2
+        while existingNames.contains(candidate) {
+            candidate = "\(baseName) Copy \(counter)"
+            counter += 1
+        }
+        let copy = InkAmpCustomAppTheme(
+            id: UUID().uuidString,
+            name: candidate,
+            isBuiltIn: false,
+            light: source.light,
+            dark: source.dark,
+        )
+        return saveCustomTheme(copy, selectAfterSave: selectAfterDuplicate)
+    }
+
+    public func renameCustomTheme(id: String, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+            let index = config.customThemes.firstIndex(where: { $0.id == id })
+        else { return }
+        var next = config
+        next.customThemes[index].name = trimmed
+        applyAndPersist(next, reloadWidgets: next.selectedThemeID == id)
+    }
+
+    public func deleteCustomTheme(id: String) {
+        guard config.customThemes.contains(where: { $0.id == id }) else { return }
+        var next = config
+        next.customThemes.removeAll(where: { $0.id == id })
+        if next.selectedThemeID == id {
+            next.selectedThemeID = InkAmpCustomAppTheme.classicID
+        }
+        applyAndPersist(next, reloadWidgets: true)
+    }
+
+    public func resetToClassic() {
+        var next = config
+        next.appearanceMode = .system
+        next.selectedThemeID = InkAmpCustomAppTheme.classicID
+        applyAndPersist(next, reloadWidgets: true)
+    }
+
+    private func applyAndPersist(_ next: AppThemeConfig, reloadWidgets: Bool) {
+        config = next
+        WidgetThemeSnapshotStore.publish(from: next, reloadTimelines: reloadWidgets)
+        Task {
+            try? await SettingsActor.shared.updateAppTheme(next)
+        }
+    }
+}
+
 private struct InkAmpAppThemeKey: EnvironmentKey {
     // Theme values are immutable value types; EnvironmentKey requires a static
     // default under strict concurrency.
@@ -181,20 +368,26 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Injects `\.inkAmpTheme` from the current system color scheme.
+    /// Injects `\.inkAmpTheme` and applies the user's selected theme + appearance mode.
     public func inkAmpAppThemed() -> some View {
         modifier(InkAmpAppThemeEnvironmentModifier())
     }
 }
 
 private struct InkAmpAppThemeEnvironmentModifier: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) private var systemColorScheme
+    private var themeManager = AppThemeManager.shared
 
     func body(content: Content) -> some View {
-        let theme = InkAmpAppTheme.resolve(for: colorScheme)
+        let effectiveScheme = themeManager.preferredColorScheme ?? systemColorScheme
+        let theme = themeManager.theme(for: effectiveScheme)
         content
             .environment(\.inkAmpTheme, theme)
             .tint(theme.accent)
+            .preferredColorScheme(themeManager.preferredColorScheme)
+            .onAppear {
+                themeManager.start()
+            }
     }
 }
 #endif

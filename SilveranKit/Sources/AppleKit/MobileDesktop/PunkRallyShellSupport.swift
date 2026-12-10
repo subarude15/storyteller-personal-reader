@@ -418,6 +418,7 @@ public struct PunkRallySheetsModifier: ViewModifier {
                         }
                 }
                 .punkRallyMiniPlayerInset()
+                .inkAmpAppThemed()
             }
 
         if let showOfflineSheet {

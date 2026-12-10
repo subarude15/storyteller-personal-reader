@@ -18,6 +18,7 @@ import SilveranAppleKit
 /// Hosted under More (not a primary tab). Expects an enclosing NavigationStack.
 struct StatsView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var tracker = SessionTracker.shared
     @State private var sync = StatsSyncCoordinator.shared
@@ -33,7 +34,7 @@ struct StatsView: View {
     }
 
     private var chrome: PunkRallyTheme.Chrome {
-        PunkRallyTheme.Chrome(scheme: colorScheme)
+        PunkRallyTheme.Chrome(theme: inkAmpTheme)
     }
 
     var body: some View {
