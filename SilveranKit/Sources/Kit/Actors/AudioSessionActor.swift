@@ -597,6 +597,7 @@ public actor AudioSessionActor {
         sponsorBlockSegments = []
         sponsorBlockDidToastThisSession = false
         sponsorBlockSeekInFlight = false
+        let generationBeforeAwait = podcastSessionGeneration
         let playerToStop = podcastPlayer
         podcastPlayer = nil
         podcastEpisodeID = nil
@@ -612,6 +613,7 @@ public actor AudioSessionActor {
         }
         artworkData = nil
         await playerToStop?.stop()
+        guard podcastSessionGeneration == generationBeforeAwait else { return }
         useSpokenAudioSession()
         notifyObservers(nil)
         notifySnapshotObservers(nil)
