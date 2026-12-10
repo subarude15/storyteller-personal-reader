@@ -72,6 +72,10 @@ public final class PodcastPlayerPresenter {
     /// from a headless live session.
     @ObservationIgnored private var activeEpisode: Episode?
 
+    /// Monotonic token invalidated on every new play request, dismiss, or stop
+    /// so stale/superseded opens never overwrite UI state or surface false errors.
+    @ObservationIgnored private var playGeneration: UInt64 = 0
+
     private init() {}
 
     /// Drives the `.fullScreenCover(item:)` in the host shell. A swipe-down or
@@ -97,14 +101,22 @@ public final class PodcastPlayerPresenter {
     /// playhead actually advances.
     @discardableResult
     public func play(_ episode: Episode) async -> Bool {
+        // Ignore duplicate tap on the exact same episode while it is already opening.
+        if isOpening, self.episode == episode {
+            return false
+        }
+
+        playGeneration &+= 1
+        let generation = playGeneration
         startError = nil
 
         // Same card already up AND session truly progressing → keep card, done.
         if self.episode == episode,
             await AudioSessionActor.shared.podcastIsActivelyProgressing(episodeID: episode.id)
         {
-            return true
+            return playGeneration == generation
         }
+        guard playGeneration == generation else { return false }
 
         // One card app-wide: a book card must not sit behind a podcast card.
         if PlayerPresenter.shared.card != nil {
@@ -116,7 +128,11 @@ public final class PodcastPlayerPresenter {
         self.episode = nil
         self.episode = episode
         isOpening = true
-        defer { isOpening = false }
+        defer {
+            if playGeneration == generation {
+                isOpening = false
+            }
+        }
 
         do {
             try await AudioSessionActor.shared.openPodcast(
@@ -130,6 +146,9 @@ public final class PodcastPlayerPresenter {
                 isVideo: episode.isVideo
             )
         } catch {
+            if playGeneration != generation || error is CancellationError {
+                return false
+            }
             debugLog("[PodcastPlayerPresenter] Failed to open episode: \(error)")
             startError = "Couldn't start playback"
             // Keep card visible with Play + error; drop live-session retain.
@@ -141,6 +160,8 @@ public final class PodcastPlayerPresenter {
             }
             return false
         }
+
+        guard playGeneration == generation else { return false }
 
         var startInfo: [String: Any] = [
             "episodeID": episode.id,
@@ -188,16 +209,22 @@ public final class PodcastPlayerPresenter {
     /// continue under GlobalMiniPlayerBar when still playing; expand restores
     /// the full Now Playing card without restarting the stream.
     public func dismiss() {
+        let wasOpening = isOpening
+        playGeneration &+= 1
+        let dismissGeneration = playGeneration
+        let closing = episode ?? activeEpisode
+        episode = nil
+        startError = nil
+        isOpening = false
         Task { @MainActor in
             await Self.persistPodcastProgress(markFinished: false)
-            let closing = episode ?? activeEpisode
+            guard playGeneration == dismissGeneration else { return }
             let snapshot = await AudioSessionActor.shared.currentSnapshot()
-            episode = nil
-            startError = nil
-            isOpening = false
+            guard playGeneration == dismissGeneration else { return }
             // Keep activeEpisode + shared AVPlayer when still playing so the
             // existing mini bar stays visible (video included — audio-only mini).
-            if snapshot?.isPlaying != true {
+            // If dismissed while still opening/buffering, always abort the load.
+            if wasOpening || snapshot?.isPlaying != true {
                 activeEpisode = nil
                 if let kind = snapshot?.kind { LiveActivityController.shared.noteUserClosedSession(kind) }
                 await AudioSessionActor.shared.closePodcast()
@@ -226,6 +253,7 @@ public final class PodcastPlayerPresenter {
     /// After mini-player Stop — session is gone; drop retained episode so the
     /// next play goes through openPodcast + resume seek.
     public func clearActiveEpisodeAfterStop() {
+        playGeneration &+= 1
         episode = nil
         activeEpisode = nil
         startError = nil
