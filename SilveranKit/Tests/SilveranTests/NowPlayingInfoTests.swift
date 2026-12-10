@@ -43,3 +43,23 @@ import Testing
     ]
     #expect(commands.count == 9)
 }
+
+@Test func nowPlayingInfoCarriesOptionalCarPlayChapterMetadata() {
+    let basic = NowPlayingInfo(title: "Podcast Episode")
+    #expect(basic.chapterNumber == nil)
+    #expect(basic.chapterCount == nil)
+
+    let book = NowPlayingInfo(
+        title: "Project Hail Mary",
+        artist: "Chapter 4",
+        albumTitle: "Andy Weir",
+        duration: 1800,
+        elapsedTime: 300,
+        playbackRate: 1.5,
+        isPlaying: true,
+        chapterNumber: 4,
+        chapterCount: 30,
+    )
+    #expect(book.chapterNumber == 4)
+    #expect(book.chapterCount == 30)
+}

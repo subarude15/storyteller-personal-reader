@@ -205,6 +205,66 @@ public enum InkAmpContinueWidgetActions {
     }
 }
 
+/// Pure view-model for the `.systemSmall` CarPlay / StandBy / compact Continue widget.
+/// Keeps driving-legible copy deterministic and unit-testable across books and podcasts.
+public struct InkAmpCompactContinueModel: Sendable, Equatable {
+    public let title: String
+    public let badgeLabel: String
+    public let badgeSymbol: String
+    public let statusLine: String
+    public let progress: Double?
+    public let showsTransportControls: Bool
+    public let isPlaying: Bool
+    public let isEmpty: Bool
+
+    public init(snapshot: ContinueWidgetSnapshot) {
+        let trimmedTitle = snapshot.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !snapshot.hasItem || trimmedTitle.isEmpty {
+            title = "ink+amp"
+            badgeLabel = "READY"
+            badgeSymbol = "headphones"
+            statusLine = "Start a book or podcast on iPhone"
+            progress = nil
+            showsTransportControls = false
+            isPlaying = false
+            isEmpty = true
+            return
+        }
+
+        title = trimmedTitle
+        isEmpty = false
+        isPlaying = snapshot.isPlaying
+        progress = snapshot.clampedProgress
+        showsTransportControls = InkAmpContinueWidgetActions.showsInlineTransport(for: snapshot)
+
+        if snapshot.isPlaying {
+            badgeSymbol = "waveform"
+            switch snapshot.kind {
+                case .podcast: badgeLabel = "POD · LIVE"
+                case .readaloud: badgeLabel = "SYNC · LIVE"
+                case .ebook: badgeLabel = "READ"
+                case .audiobook, .none: badgeLabel = "LISTEN · LIVE"
+            }
+        } else {
+            let kind = snapshot.kind
+            badgeLabel = kind?.label ?? "CONTINUE"
+            badgeSymbol = kind?.symbolName ?? "headphones"
+        }
+
+        if let caption = snapshot.progressCaption, !caption.isEmpty {
+            statusLine = snapshot.isPlaying ? caption : "Paused · \(caption)"
+        } else if let pct = snapshot.percentComplete {
+            statusLine = snapshot.isPlaying ? "\(pct)%" : "Paused · \(pct)%"
+        } else if let subtitle = snapshot.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !subtitle.isEmpty
+        {
+            statusLine = subtitle
+        } else {
+            statusLine = snapshot.isPlaying ? "Playing" : "Ready to continue"
+        }
+    }
+}
+
 /// How a Continue tile timeline was produced.
 ///
 /// `.placeholder` is the redacted Widget Gallery sample only. Snapshot and

@@ -893,6 +893,8 @@ public enum ContinueWidgetSnapshotStore {
         }
         WidgetCenter.shared.reloadTimelines(ofKind: SilveranWidgetConstants.streakWidgetKind)
         debugLog("[ContinueWidget] reload kind=\(SilveranWidgetConstants.streakWidgetKind)")
+        WidgetCenter.shared.reloadTimelines(ofKind: SilveranWidgetConstants.continueSmallWidgetKind)
+        debugLog("[ContinueWidget] reload kind=\(SilveranWidgetConstants.continueSmallWidgetKind)")
         // ofKind: bursts can be coalesced to a single kind, which left compact
         // tiles on an old timeline while the large kind refreshed. Follow with
         // reloadAll so every registered family reads the shared snapshot.

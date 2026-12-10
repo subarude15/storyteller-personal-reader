@@ -10,6 +10,9 @@ public struct NowPlayingInfo: Sendable {
     public var isPlaying: Bool
     /// Encoded image bytes (PNG/JPEG); the platform side decodes.
     public var artwork: Data?
+    /// 1-based chapter index and chapter count for audiobooks (surfaced on CarPlay Now Playing).
+    public var chapterNumber: Int?
+    public var chapterCount: Int?
 
     public init(
         title: String,
@@ -20,6 +23,8 @@ public struct NowPlayingInfo: Sendable {
         playbackRate: Double = 1.0,
         isPlaying: Bool = false,
         artwork: Data? = nil,
+        chapterNumber: Int? = nil,
+        chapterCount: Int? = nil,
     ) {
         self.title = title
         self.artist = artist
@@ -29,6 +34,8 @@ public struct NowPlayingInfo: Sendable {
         self.playbackRate = playbackRate
         self.isPlaying = isPlaying
         self.artwork = artwork
+        self.chapterNumber = chapterNumber
+        self.chapterCount = chapterCount
     }
 }
 

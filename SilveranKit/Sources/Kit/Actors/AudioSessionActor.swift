@@ -2263,7 +2263,7 @@ public actor AudioSessionActor {
             skipForwardInterval: skip,
             skipBackwardInterval: skip,
             supportsChangePlaybackPosition: supportsChangePlaybackPosition,
-            supportsChangePlaybackRate: false,
+            supportsChangePlaybackRate: true,
         ) { command in
             Task { await AudioSessionActor.shared.handleRemoteCommand(command) }
         }
@@ -2378,6 +2378,8 @@ public actor AudioSessionActor {
             playbackRate: state.playbackRate,
             isPlaying: state.isPlaying,
             artwork: artworkData,
+            chapterNumber: state.currentChapterIndex.map { $0 + 1 },
+            chapterCount: state.chapters.isEmpty ? nil : state.chapters.count,
         )
     }
 

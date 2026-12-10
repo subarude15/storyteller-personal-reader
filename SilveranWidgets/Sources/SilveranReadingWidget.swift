@@ -249,7 +249,19 @@ struct SilveranReadingWidget: Widget {
         .description("Track current books, shelves, and Lock Screen reading progress.")
         .supportedFamilies(Self.supportedFamilies)
         .contentMarginsDisabled()
+        #if os(iOS)
+        .disfavoredLocations(Self.carPlayDisfavoredLocations, for: [.systemSmall])
+        #endif
     }
+
+    #if os(iOS)
+    private static var carPlayDisfavoredLocations: [WidgetLocation] {
+        if #available(iOS 26.0, *) {
+            return [.carPlay]
+        }
+        return []
+    }
+    #endif
 
     private static var supportedFamilies: [WidgetFamily] {
         var families: [WidgetFamily] = [
@@ -946,27 +958,92 @@ private enum WidgetMetrics {
 }
 
 private enum WidgetPalette {
-    static let background = LinearGradient(
-        colors: [
-            adaptiveColor(
-                light: (red: 0.97, green: 0.97, blue: 0.98),
-                dark: (red: 0.12, green: 0.12, blue: 0.13),
-            ),
-            adaptiveColor(
-                light: (red: 0.91, green: 0.91, blue: 0.93),
-                dark: (red: 0.16, green: 0.16, blue: 0.17),
-            ),
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing,
-    )
-    static let coverFallback = adaptiveColor(
-        light: (red: 0.82, green: 0.83, blue: 0.86),
-        dark: (red: 0.22, green: 0.23, blue: 0.25),
-    )
-    static let progress = Color.accentColor
-    static let primaryText = Color.primary
-    static let secondaryText = Color.secondary
+    static var background: LinearGradient {
+        let light = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .light)
+        let dark = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .dark)
+        if light.isCustomTheme || dark.isCustomTheme {
+            return LinearGradient(
+                colors: [
+                    adaptiveHex(light: light.canvas, dark: dark.canvas),
+                    adaptiveHex(light: light.surface, dark: dark.surface),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing,
+            )
+        }
+        return LinearGradient(
+            colors: [
+                adaptiveColor(
+                    light: (red: 0.97, green: 0.97, blue: 0.98),
+                    dark: (red: 0.12, green: 0.12, blue: 0.13),
+                ),
+                adaptiveColor(
+                    light: (red: 0.91, green: 0.91, blue: 0.93),
+                    dark: (red: 0.16, green: 0.16, blue: 0.17),
+                ),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing,
+        )
+    }
+
+    static var coverFallback: Color {
+        let light = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .light)
+        let dark = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .dark)
+        if light.isCustomTheme || dark.isCustomTheme {
+            return adaptiveHex(light: light.surface, dark: dark.surface)
+        }
+        return adaptiveColor(
+            light: (red: 0.82, green: 0.83, blue: 0.86),
+            dark: (red: 0.22, green: 0.23, blue: 0.25),
+        )
+    }
+
+    static var progress: Color {
+        let light = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .light)
+        let dark = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .dark)
+        if light.isCustomTheme || dark.isCustomTheme {
+            return adaptiveHex(light: light.progress, dark: dark.progress)
+        }
+        return Color.accentColor
+    }
+
+    static var primaryText: Color {
+        let light = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .light)
+        let dark = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .dark)
+        if light.isCustomTheme || dark.isCustomTheme {
+            return adaptiveHex(light: light.primaryText, dark: dark.primaryText)
+        }
+        return Color.primary
+    }
+
+    static var secondaryText: Color {
+        let light = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .light)
+        let dark = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: .dark)
+        if light.isCustomTheme || dark.isCustomTheme {
+            return adaptiveHex(light: light.secondaryText, dark: dark.secondaryText)
+        }
+        return Color.secondary
+    }
+
+    private static func adaptiveHex(light: String, dark: String) -> Color {
+        let l = parseRGB(light)
+        let d = parseRGB(dark)
+        return adaptiveColor(light: l, dark: d)
+    }
+
+    private static func parseRGB(_ hex: String) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var value: UInt64 = 0
+        guard cleaned.count == 6, Scanner(string: cleaned).scanHexInt64(&value) else {
+            return (0.5, 0.5, 0.5)
+        }
+        return (
+            red: CGFloat((value >> 16) & 0xFF) / 255.0,
+            green: CGFloat((value >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(value & 0xFF) / 255.0,
+        )
+    }
 
     private static func adaptiveColor(
         light: (red: CGFloat, green: CGFloat, blue: CGFloat),
