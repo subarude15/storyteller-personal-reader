@@ -17,6 +17,7 @@ import SilveranKit
 /// Podcasts tab: shows grid, latest episodes, Find shows, and paste-URL fallback.
 struct PodcastsHomeView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     @State private var viewModel = PodcastsViewModel()
     @State private var showFindShows = false
     @State private var showAddFeed = false
@@ -27,7 +28,7 @@ struct PodcastsHomeView: View {
     @State private var activityStore = PodcastActivityStore.shared
 
     private var chrome: PunkRallyTheme.Chrome {
-        PunkRallyTheme.Chrome(scheme: colorScheme)
+        PunkRallyTheme.Chrome(theme: inkAmpTheme)
     }
 
     var body: some View {
@@ -338,6 +339,7 @@ private struct PodcastNewActivityChip: View {
 
 struct AddPodcastFeedView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     @Environment(\.dismiss) private var dismiss
     let viewModel: PodcastsViewModel
 
@@ -346,7 +348,7 @@ struct AddPodcastFeedView: View {
     @State private var errorMessage: String?
 
     private var chrome: PunkRallyTheme.Chrome {
-        PunkRallyTheme.Chrome(scheme: colorScheme)
+        PunkRallyTheme.Chrome(theme: inkAmpTheme)
     }
 
     private var trimmedURL: String {
@@ -426,6 +428,7 @@ struct AddPodcastFeedView: View {
 
 struct PodcastShowView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     @Environment(\.dismiss) private var dismiss
     let viewModel: PodcastsViewModel
     let show: PRPodcastShow
@@ -436,7 +439,7 @@ struct PodcastShowView: View {
     @State private var downloadStore = PodcastDownloadStore.shared
 
     private var chrome: PunkRallyTheme.Chrome {
-        PunkRallyTheme.Chrome(scheme: colorScheme)
+        PunkRallyTheme.Chrome(theme: inkAmpTheme)
     }
 
     private var filteredEpisodes: [PRPodcastEpisode] {
@@ -1176,16 +1179,17 @@ extension TimeInterval {
 #endif
 #if os(iOS) || os(macOS)
 struct KindBadgeView: View {
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     let kind: PunkRallyTheme.KindBadgeType
     let scheme: ColorScheme
 
     var body: some View {
         Text(kind.rawValue)
             .font(.caption2.weight(.bold))
-            .foregroundStyle(kind.foregroundColor(scheme: scheme))
+            .foregroundStyle(kind.foregroundColor(theme: inkAmpTheme))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(kind.backgroundColor(scheme: scheme))
+            .background(kind.backgroundColor(theme: inkAmpTheme))
             .clipShape(Capsule())
     }
 }

@@ -16,6 +16,7 @@ import SilveranKit
 /// Search Apple's podcast catalog; Subscribe resolves RSS into local subscriptions.
 struct FindPodcastShowsView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     @Environment(\.dismiss) private var dismiss
     let viewModel: PodcastsViewModel
     var onOpenPasteURL: (() -> Void)?
@@ -39,7 +40,7 @@ struct FindPodcastShowsView: View {
     @State private var browseTask: Task<Void, Never>?
 
     private var chrome: PunkRallyTheme.Chrome {
-        PunkRallyTheme.Chrome(scheme: colorScheme)
+        PunkRallyTheme.Chrome(theme: inkAmpTheme)
     }
 
     private var trimmedQuery: String {

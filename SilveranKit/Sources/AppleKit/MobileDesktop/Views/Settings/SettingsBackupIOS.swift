@@ -243,6 +243,8 @@ private enum InkAmpPortableBackupCoordinator {
         // library refresh publish a fresh snapshot.
         SilveranWidgetSnapshotStore.resetTransientStateAfterExternalRestore()
         ContinueWidgetSnapshotStore.resetLocalFallbackAfterExternalRestore()
+        await AppThemeManager.shared.reloadFromSettings(reloadWidgets: true)
+        WidgetThemeSnapshotStore.publish(from: payload.settings.appTheme, reloadTimelines: true)
         await ContinueWidgetSnapshotStore.publishFromLiveSession()
         return payload.credentials.storyteller.count
     }

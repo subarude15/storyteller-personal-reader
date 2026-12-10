@@ -137,6 +137,7 @@ struct MediaGridView: View {
     @State private var showStickyControls: Bool = false
     @Environment(\.libraryNavigationSidebarVisible) private var libraryNavigationSidebarVisible
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     @State private var showPermissionError: Bool = false
     @State private var permissionErrorMessage: String = ""
     @State private var showLocalFolderHelp: Bool = false
@@ -744,8 +745,8 @@ struct MediaGridView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 LinearGradient(
                     colors: [
-                        InkAmpAppTheme.resolve(for: colorScheme).background.opacity(0),
-                        InkAmpAppTheme.resolve(for: colorScheme).background,
+                        inkAmpTheme.background.opacity(0),
+                        inkAmpTheme.background,
                     ],
                     startPoint: .top,
                     endPoint: .bottom,

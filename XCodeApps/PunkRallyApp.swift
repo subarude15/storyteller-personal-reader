@@ -121,7 +121,6 @@ public struct PunkRallyTabView: View {
     private var shellBase: some View {
         primaryTabView
             .modifier(InkAmpTabChromeModifier())
-            .preferredColorScheme(nil) // follow system appearance
             .punkRallySheets(showSettings: $showSettings)
     }
 
@@ -517,6 +516,7 @@ public struct PunkRallyTabView: View {
 
 private struct HomeTabView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     @Environment(MediaViewModel.self) private var mediaViewModel: MediaViewModel?
     @State private var showSettings = false
     @State private var showMotivationSettings = false
@@ -547,7 +547,7 @@ private struct HomeTabView: View {
     }
 
     private var chrome: PunkRallyTheme.Chrome {
-        PunkRallyTheme.Chrome(scheme: colorScheme)
+        PunkRallyTheme.Chrome(theme: inkAmpTheme)
     }
 
     /// In-progress books + podcasts (Continue sources), last-touched order.
@@ -1599,10 +1599,9 @@ public struct SyncChipView: View {
 
 /// Tab tint + bar surface from InkAmpAppTheme (keeps PunkRallyTabView.rootShell small).
 private struct InkAmpTabChromeModifier: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var theme
 
     func body(content: Content) -> some View {
-        let theme = InkAmpAppTheme.resolve(for: colorScheme)
         content
             .tint(theme.accent)
             .toolbarBackground(theme.surfaceElevated, for: .tabBar)

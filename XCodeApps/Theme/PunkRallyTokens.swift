@@ -43,6 +43,11 @@ public enum PunkRallyTheme {
             self.theme = InkAmpAppTheme.resolve(for: scheme)
         }
 
+        public init(theme: InkAmpAppTheme) {
+            self.scheme = theme.colorScheme
+            self.theme = theme
+        }
+
         public var bg: Color { theme.background }
         public var surface: Color { theme.surface }
         public var surface2: Color { theme.surfaceElevated }
@@ -55,6 +60,8 @@ public enum PunkRallyTheme {
         public var accent: Color { theme.accent }
         public var secondaryAccent: Color { theme.secondaryAccent }
         public var progress: Color { theme.progress }
+        public var onAccentLabel: Color { theme.onAccentLabel }
+        public var resolvedTheme: InkAmpAppTheme { theme }
     }
 
     /// Kind badge styling definitions
@@ -65,34 +72,40 @@ public enum PunkRallyTheme {
         case podcast = "POD"
 
         public func backgroundColor(scheme: ColorScheme) -> Color {
-            let theme = InkAmpAppTheme.resolve(for: scheme)
+            backgroundColor(theme: InkAmpAppTheme.resolve(for: scheme))
+        }
+
+        public func backgroundColor(theme: InkAmpAppTheme) -> Color {
             switch self {
             case .ebook:
                 return theme.surface
             case .audiobook:
-                return scheme == .dark
+                return theme.isDark
                     ? theme.accent.opacity(0.18)
                     : theme.accent.opacity(0.10)
             case .readaloud:
-                return scheme == .dark
+                return theme.isDark
                     ? theme.secondaryAccent.opacity(0.28)
                     : theme.secondaryAccent.opacity(0.22)
             case .podcast:
-                return scheme == .dark
+                return theme.isDark
                     ? Color.white.opacity(0.08)
                     : theme.secondaryAccent.opacity(0.16)
             }
         }
 
         public func foregroundColor(scheme: ColorScheme) -> Color {
-            let theme = InkAmpAppTheme.resolve(for: scheme)
+            foregroundColor(theme: InkAmpAppTheme.resolve(for: scheme))
+        }
+
+        public func foregroundColor(theme: InkAmpAppTheme) -> Color {
             switch self {
             case .ebook:
                 return theme.primaryText
             case .audiobook:
                 return theme.accent
             case .readaloud:
-                return scheme == .dark ? theme.secondaryAccent : theme.accent
+                return theme.isDark ? theme.secondaryAccent : theme.accent
             case .podcast:
                 return theme.secondaryText
             }
@@ -117,5 +130,9 @@ public enum PunkRallyTheme {
 extension View {
     public func punkRallyTheme(_ scheme: ColorScheme) -> PunkRallyTheme.Chrome {
         PunkRallyTheme.Chrome(scheme: scheme)
+    }
+
+    public func punkRallyTheme(_ theme: InkAmpAppTheme) -> PunkRallyTheme.Chrome {
+        PunkRallyTheme.Chrome(theme: theme)
     }
 }

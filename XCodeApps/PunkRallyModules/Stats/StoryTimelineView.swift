@@ -54,12 +54,13 @@ enum TimelineMedium: String {
 /// Day-grouped reading/listening history under Stats.
 struct StoryTimelineView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     @Environment(MediaViewModel.self) private var mediaViewModel: MediaViewModel?
     @State private var tracker = SessionTracker.shared
     @State private var tick = 0
 
     private var chrome: PunkRallyTheme.Chrome {
-        PunkRallyTheme.Chrome(scheme: colorScheme)
+        PunkRallyTheme.Chrome(theme: inkAmpTheme)
     }
 
     var body: some View {

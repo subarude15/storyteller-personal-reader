@@ -23,6 +23,7 @@ import AppKit
 @main
 struct SilveranReaderWidgets: WidgetBundle {
     var body: some Widget {
+        InkAmpContinueSmallWidget()
         InkAmpLightMediumWidget()
         InkAmpLightLargeWidget()
         InkAmpDarkMediumWidget()
@@ -364,6 +365,245 @@ struct InkAmpStreakMediumWidget: Widget {
         .description("Your most recent book or podcast alongside today's reading goal countdown and streak.")
         .supportedFamilies([.systemMedium])
         .contentMarginsDisabled()
+    }
+}
+
+/// Compact `.systemSmall` Continue tile designed for iOS 26 CarPlay, StandBy,
+/// and compact Home Screen stacks across books and podcasts.
+struct InkAmpContinueSmallWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(
+            kind: SilveranWidgetConstants.continueSmallWidgetKind,
+            provider: InkAmpContinueTimelineProvider(
+                kind: SilveranWidgetConstants.continueSmallWidgetKind,
+                theme: .dark,
+            ),
+        ) { entry in
+            InkAmpContinueSmallWidgetView(entry: entry)
+        }
+        .configurationDisplayName("ink+amp Continue (CarPlay)")
+        .description("Current book or podcast with progress and quick playback controls for CarPlay, StandBy, and Home Screen.")
+        .supportedFamilies([.systemSmall])
+        .contentMarginsDisabled()
+    }
+}
+
+private struct InkAmpContinueSmallWidgetView: View {
+    let entry: InkAmpContinueEntry
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.showsWidgetContainerBackground) private var showsContainerBackground
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    private var theme: InkAmpWidgetTheme {
+        colorScheme == .dark ? .dark : .light
+    }
+
+    private var colors: InkAmpWidgetColors {
+        InkAmpWidgetColors(theme: theme)
+    }
+
+    private var snapshot: ContinueWidgetSnapshot { entry.snapshot }
+    private var model: InkAmpCompactContinueModel {
+        InkAmpCompactContinueModel(snapshot: snapshot)
+    }
+
+    private var primaryColor: Color {
+        showsContainerBackground ? colors.primary : .primary
+    }
+
+    private var secondaryColor: Color {
+        showsContainerBackground ? colors.secondary : .secondary
+    }
+
+    private var accentColor: Color {
+        renderingMode == .vibrant ? .primary : colors.progress
+    }
+
+    var body: some View {
+        Group {
+            if model.isEmpty {
+                emptyBody
+            } else {
+                activeBody
+            }
+        }
+        .padding(showsContainerBackground ? 12 : 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .containerBackground(for: .widget) {
+            colors.background
+        }
+        .widgetURL(InkAmpContinueWidgetActions.continueURL(for: snapshot))
+        .inkAmpLiveContent(isPlaceholder: entry.isPlaceholder)
+    }
+
+    private var emptyBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: model.badgeSymbol)
+                    .font(.system(size: 11, weight: .bold))
+                Text(model.badgeLabel)
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.5)
+            }
+            .foregroundStyle(accentColor)
+            .widgetAccentable()
+
+            Spacer(minLength: 0)
+
+            Text(model.title)
+                .font(.system(size: showsContainerBackground ? 15 : 17, weight: .bold))
+                .foregroundStyle(primaryColor)
+                .lineLimit(1)
+
+            Text(model.statusLine)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(secondaryColor)
+                .lineLimit(2)
+        }
+    }
+
+    private var activeBody: some View {
+        VStack(alignment: .leading, spacing: showsContainerBackground ? 7 : 8) {
+            HStack(alignment: .top, spacing: 8) {
+                InkAmpWidgetCoverView(
+                    filename: snapshot.coverFilename,
+                    kind: snapshot.kind,
+                    width: showsContainerBackground ? 42 : 46,
+                    height: showsContainerBackground ? 42 : 46,
+                    cornerRadius: 9,
+                    theme: theme,
+                    colors: colors,
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 3) {
+                        Image(systemName: model.badgeSymbol)
+                            .font(.system(size: 9, weight: .bold))
+                        Text(model.badgeLabel)
+                            .font(.system(size: 9, weight: .bold))
+                            .tracking(0.35)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(accentColor)
+                    .widgetAccentable()
+
+                    if renderingMode != .vibrant {
+                        Text(model.statusLine)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(secondaryColor)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(model.title)
+                .font(.system(size: showsContainerBackground ? 13.5 : 15, weight: .bold))
+                .foregroundStyle(primaryColor)
+                .lineLimit(2)
+                .minimumScaleFactor(0.88)
+
+            if let progress = model.progress {
+                InkAmpThemedProgressBar(
+                    progress: progress,
+                    fill: accentColor,
+                    track: showsContainerBackground ? colors.progressTrack : Color.primary.opacity(0.22),
+                    height: 5,
+                )
+                .widgetAccentable()
+            }
+
+            Spacer(minLength: 0)
+
+            bottomControlRow
+        }
+    }
+
+    @ViewBuilder
+    private var bottomControlRow: some View {
+        #if os(iOS)
+        if model.showsTransportControls {
+            HStack(spacing: 6) {
+                Button(intent: ContinueSkipBackwardIntent()) {
+                    Image(systemName: "gobackward.15")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(primaryColor)
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(
+                                    showsContainerBackground
+                                        ? colors.secondaryControlFill
+                                        : Color.primary.opacity(0.16)
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Rewind 15 seconds")
+
+                Button(intent: ContinuePlayPauseIntent()) {
+                    Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(showsContainerBackground ? colors.continueLabel : Color.black)
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(accentColor)
+                        )
+                }
+                .buttonStyle(.plain)
+                .widgetAccentable()
+                .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
+
+                Button(intent: ContinueSkipForwardIntent()) {
+                    Image(systemName: "goforward.15")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(primaryColor)
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(
+                                    showsContainerBackground
+                                        ? colors.secondaryControlFill
+                                        : Color.primary.opacity(0.16)
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Skip forward 15 seconds")
+            }
+        } else if renderingMode == .vibrant {
+            Text(model.statusLine)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(secondaryColor)
+                .lineLimit(1)
+        } else if let next = snapshot.upNextItems.first {
+            HStack(spacing: 4) {
+                Text("NEXT")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(accentColor)
+                Text(next.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(secondaryColor)
+                    .lineLimit(1)
+            }
+        }
+        #else
+        if let next = snapshot.upNextItems.first {
+            HStack(spacing: 4) {
+                Text("NEXT")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(accentColor)
+                Text(next.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(secondaryColor)
+                    .lineLimit(1)
+            }
+        }
+        #endif
     }
 }
 
@@ -1294,29 +1534,29 @@ private struct InkAmpWidgetCoverView: View {
 
 private struct InkAmpWidgetColors {
     let theme: InkAmpWidgetTheme
+    private let resolved: InkAmpWidgetResolvedPalette
+
+    init(theme: InkAmpWidgetTheme) {
+        self.theme = theme
+        self.resolved = WidgetThemeSnapshotStore.resolvedWidgetPalette(for: theme)
+    }
 
     var background: Color {
-        switch theme {
-            case .light: return Color(hex: InkAmpContinueWidgetPalette.Light.blanc)
-            case .dark: return Color(hex: InkAmpContinueWidgetPalette.Dark.seaGrey)
-        }
+        Color(hex: resolved.background)
     }
 
     var primary: Color {
-        switch theme {
-            case .light: return Color(hex: InkAmpContinueWidgetPalette.Light.primaryText)
-            case .dark: return Color(hex: InkAmpContinueWidgetPalette.Dark.primaryText)
-        }
+        Color(hex: resolved.primaryText)
     }
 
     var secondary: Color {
-        switch theme {
-            case .light: return Color(hex: InkAmpContinueWidgetPalette.Light.secondaryText)
-            case .dark: return Color(hex: InkAmpContinueWidgetPalette.Dark.secondaryText)
-        }
+        Color(hex: resolved.secondaryText)
     }
 
     var accent: Color {
+        if resolved.isCustomTheme {
+            return Color(hex: resolved.accent)
+        }
         switch theme {
             case .light: return Color(hex: InkAmpContinueWidgetPalette.Light.aqua)
             case .dark: return Color(hex: InkAmpContinueWidgetPalette.Dark.tangerine)
@@ -1324,10 +1564,7 @@ private struct InkAmpWidgetColors {
     }
 
     var progress: Color {
-        switch theme {
-            case .light: return Color(hex: InkAmpContinueWidgetPalette.Light.carmin)
-            case .dark: return Color(hex: InkAmpContinueWidgetPalette.Dark.tangerine)
-        }
+        Color(hex: resolved.progress)
     }
 
     var progressTrack: Color {
@@ -1335,13 +1572,13 @@ private struct InkAmpWidgetColors {
     }
 
     var continueFill: Color {
-        switch theme {
-            case .light: return Color(hex: InkAmpContinueWidgetPalette.Light.carmin)
-            case .dark: return Color(hex: InkAmpContinueWidgetPalette.Dark.tangerine)
-        }
+        Color(hex: resolved.accent)
     }
 
     var continueLabel: Color {
+        if resolved.isCustomTheme {
+            return Color(hex: resolved.onAccentLabel)
+        }
         switch theme {
             case .light: return .white
             case .dark: return Color(hex: InkAmpContinueWidgetPalette.Dark.seaGrey)
@@ -1350,8 +1587,8 @@ private struct InkAmpWidgetColors {
 
     var browseFill: Color {
         switch theme {
-            case .light: return Color.black.opacity(0.06)
-            case .dark: return Color(hex: InkAmpContinueWidgetPalette.Dark.leafGreen)
+            case .light: return primary.opacity(0.06)
+            case .dark: return Color(hex: resolved.secondaryAccent)
         }
     }
 
@@ -1362,9 +1599,13 @@ private struct InkAmpWidgetColors {
         }
     }
 
+    var secondaryControlFill: Color {
+        primary.opacity(theme == .light ? 0.08 : 0.14)
+    }
+
     var coverFallback: Color {
         switch theme {
-            case .light: return Color(hex: InkAmpContinueWidgetPalette.Light.aqua).opacity(0.25)
+            case .light: return Color(hex: resolved.secondaryAccent).opacity(0.25)
             case .dark: return Color.white.opacity(0.08)
         }
     }

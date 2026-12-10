@@ -13,13 +13,14 @@ import SilveranKit
 /// Intentional More hub — not iOS's automatic overflow More tab.
 struct MoreTabView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inkAmpTheme) private var inkAmpTheme
     @Binding var path: NavigationPath
     @Binding var showSettings: Bool
 
     @State private var downloadsAttention = 0
 
     private var chrome: PunkRallyTheme.Chrome {
-        PunkRallyTheme.Chrome(scheme: colorScheme)
+        PunkRallyTheme.Chrome(theme: inkAmpTheme)
     }
 
     var body: some View {

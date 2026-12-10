@@ -32,6 +32,15 @@ public final class MediaNowPlayingPresenter: NowPlayingPresenting {
         }
         nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] =
             info.isPlaying ? info.playbackRate : 0.0
+        nowPlayingInfo[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        nowPlayingInfo[MPNowPlayingInfoPropertyMediaType] =
+            MPNowPlayingInfoMediaType.audio.rawValue
+        if let chapterNumber = info.chapterNumber, chapterNumber > 0 {
+            nowPlayingInfo[MPNowPlayingInfoPropertyChapterNumber] = chapterNumber
+        }
+        if let chapterCount = info.chapterCount, chapterCount > 0 {
+            nowPlayingInfo[MPNowPlayingInfoPropertyChapterCount] = chapterCount
+        }
 
         #if os(iOS)
         if let artwork = artwork(for: info.artwork) {
@@ -113,6 +122,14 @@ public final class MediaNowPlayingPresenter: NowPlayingPresenting {
 
         commandCenter.changePlaybackRateCommand.isEnabled = supportsChangePlaybackRate
         if supportsChangePlaybackRate {
+            commandCenter.changePlaybackRateCommand.supportedPlaybackRates = [
+                NSNumber(value: 0.75),
+                NSNumber(value: 1.0),
+                NSNumber(value: 1.25),
+                NSNumber(value: 1.5),
+                NSNumber(value: 1.75),
+                NSNumber(value: 2.0),
+            ]
             commandCenter.changePlaybackRateCommand.addTarget { event in
                 guard let rateEvent = event as? MPChangePlaybackRateCommandEvent else {
                     return .commandFailed
@@ -147,6 +164,8 @@ public final class MediaNowPlayingPresenter: NowPlayingPresenting {
     }
 
     #if os(iOS)
+    private static let maxArtworkDimension: CGFloat = 600
+
     private func artwork(for data: Data?) -> MPMediaItemArtwork? {
         guard let data else {
             cachedArtworkData = nil
@@ -158,11 +177,28 @@ public final class MediaNowPlayingPresenter: NowPlayingPresenting {
             return cachedArtwork
         }
 
-        guard let image = UIImage(data: data) else { return nil }
-        let artwork = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
+        guard let decoded = UIImage(data: data) else { return nil }
+        let prepared = downscaleArtworkIfNeeded(decoded)
+        let artwork = MPMediaItemArtwork(boundsSize: prepared.size) { @Sendable _ in prepared }
         cachedArtworkData = data
         cachedArtwork = artwork
         return artwork
+    }
+
+    private func downscaleArtworkIfNeeded(_ image: UIImage) -> UIImage {
+        let maxSide = max(image.size.width, image.size.height)
+        guard maxSide > Self.maxArtworkDimension, maxSide > 0 else { return image }
+        let scale = Self.maxArtworkDimension / maxSide
+        let targetSize = CGSize(
+            width: max(1, (image.size.width * scale).rounded()),
+            height: max(1, (image.size.height * scale).rounded()),
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
     }
     #endif
     #else
