@@ -39,6 +39,25 @@ XCODEGEN="$PWD/$TOOLS/xcodegen/bin/xcodegen"
 "$XCODEGEN" --version
 echo "XCODEGEN=$XCODEGEN" >> "${GITHUB_ENV:-/dev/null}"
 
-# ponytail: ImageMagick comes from Homebrew unpinned (same as ios.yml); pin a bottle if icon output ever drifts.
-command -v magick >/dev/null || brew install imagemagick
-./scripts/genicons
+# Pre-generated iOS 1024px icons are tracked in git; on macos-15-intel Homebrew
+# no longer ships bottles (Tier 3) and compiling imagemagick from source fails on
+# python@3.15 brew link. Use magick when present, otherwise verify the tracked
+# iOS icons directly with macOS sips (1024x1024, no alpha per ITMS-90717).
+ICON_MAIN="XCodeApps/Assets.xcassets/AppIcon.appiconset/icon_1024x1024.png"
+ICON_TINTED="XCodeApps/Assets.xcassets/AppIcon.appiconset/icon_tinted_1024.png"
+if command -v magick >/dev/null 2>&1; then
+    ./scripts/genicons
+elif [[ -f "$ICON_MAIN" && -f "$ICON_TINTED" ]]; then
+    for ICON in "$ICON_MAIN" "$ICON_TINTED"; do
+        META="$(sips -g pixelWidth -g pixelHeight -g hasAlpha "$ICON")"
+        if [[ "$META" != *"pixelWidth: 1024"* || "$META" != *"pixelHeight: 1024"* || "$META" != *"hasAlpha: no"* ]]; then
+            echo "::error::Tracked iOS icon ${ICON} failed validation (expected 1024x1024, hasAlpha: no)."
+            echo "$META"
+            exit 1
+        fi
+    done
+    echo "Verified tracked iOS 1024px icons (skipped Homebrew imagemagick source build)."
+else
+    brew install imagemagick
+    ./scripts/genicons
+fi
