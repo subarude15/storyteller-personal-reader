@@ -226,10 +226,18 @@ actor AppleSMILAudioPlayer: AudioPlaying, AVPlayerProvidingPlaying {
         teardownPlayer()
         configureSessionObserversIfNeeded()
 
+        if url.isFileURL, !FileManager.default.fileExists(atPath: url.path) {
+            debugLog("[AppleSMILAudioPlayer] Missing local file: \(url.lastPathComponent)")
+            throw CocoaError(.fileNoSuchFile)
+        }
+
         let playerItem = AVPlayerItem(url: url)
         let newPlayer = AVPlayer(playerItem: playerItem)
         newPlayer.rate = 0  // Start paused
         newPlayer.volume = Float(desiredVolume)
+        if #available(iOS 16.0, macOS 13.0, watchOS 9.0, tvOS 16.0, *) {
+            newPlayer.defaultRate = Float(desiredRate)
+        }
 
         endObserverBag.add(
             NotificationCenter.default.addObserver(
@@ -243,11 +251,26 @@ actor AppleSMILAudioPlayer: AudioPlaying, AVPlayerProvidingPlaying {
             }
         )
 
+        endObserverBag.add(
+            NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemFailedToPlayToEndTime,
+                object: playerItem,
+                queue: nil,
+            ) { notification in
+                let detail =
+                    (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?
+                    .localizedDescription ?? "unknown"
+                debugLog("[AppleSMILAudioPlayer] Failed to play to end: \(detail)")
+            }
+        )
+
         player = newPlayer
 
         let duration = playerItem.duration.seconds
         let normalizedDuration = duration.isFinite && duration > 0 ? duration : 0
-        debugLog("[AppleSMILAudioPlayer] Audio loaded, duration: \(normalizedDuration)s")
+        debugLog(
+            "[AppleSMILAudioPlayer] Audio loaded, scheme=\(url.scheme ?? "none") host=\(url.host ?? "local") duration: \(normalizedDuration)s"
+        )
         return normalizedDuration
     }
 
@@ -267,6 +290,9 @@ actor AppleSMILAudioPlayer: AudioPlaying, AVPlayerProvidingPlaying {
 
     func play() {
         guard let player else { return }
+        if #available(iOS 16.0, macOS 13.0, watchOS 9.0, tvOS 16.0, *) {
+            player.defaultRate = Float(desiredRate)
+        }
         player.rate = Float(desiredRate)
         isPlaying = true
     }
@@ -295,8 +321,33 @@ actor AppleSMILAudioPlayer: AudioPlaying, AVPlayerProvidingPlaying {
         return seconds.isFinite ? seconds : 0
     }
 
+    var playbackStatus: AudioPlaybackStatus {
+        guard let player else { return .paused }
+        if let item = player.currentItem, item.status == .failed {
+            let detail = item.error?.localizedDescription ?? "item failed"
+            return .failed(detail)
+        }
+        if player.status == .failed {
+            let detail = player.error?.localizedDescription ?? "player failed"
+            return .failed(detail)
+        }
+        switch player.timeControlStatus {
+            case .playing:
+                return .playing
+            case .waitingToPlayAtSpecifiedRate:
+                return .buffering
+            case .paused:
+                return .paused
+            @unknown default:
+                return .unknown
+        }
+    }
+
     func setRate(_ rate: Double) {
         desiredRate = rate
+        if #available(iOS 16.0, macOS 13.0, watchOS 9.0, tvOS 16.0, *) {
+            player?.defaultRate = Float(rate)
+        }
         if isPlaying {
             player?.rate = Float(rate)
         }
@@ -318,6 +369,7 @@ actor AppleSMILAudioPlayer: AudioPlaying, AVPlayerProvidingPlaying {
     private func teardownPlayer() {
         endObserverBag.removeAll()
         player?.pause()
+        player?.replaceCurrentItem(with: nil)
         player = nil
         isPlaying = false
     }

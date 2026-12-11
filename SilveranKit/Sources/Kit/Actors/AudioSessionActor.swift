@@ -245,9 +245,16 @@ public actor AudioSessionActor {
     private var podcastEpisodeID: String?
     private var podcastTitle: String?
     private var podcastAuthor: String?
+    private var podcastMediaURL: URL?
+    private var podcastIsVideo = false
     private var podcastDuration: TimeInterval = 0
     private var podcastRate: Double = 1.0
     private var podcastIsPlaying = false
+    /// Monotonic token invalidated on every podcast open/close or switch to a book arm.
+    /// Prevents reentrant `openPodcast` calls from leaking or overplaying a newer player.
+    private var podcastSessionGeneration: UInt64 = 0
+    /// Monotonic token bumped on explicit pause so in-flight play waits abort immediately.
+    private var podcastPauseToken: UInt64 = 0
     /// When set, this podcast arm is in-app YouTube (playhead keyed by video id).
     private var podcastYouTubeVideoID: String?
     private var youtubePlayheadTask: Task<Void, Never>?
@@ -294,56 +301,119 @@ public actor AudioSessionActor {
         startAtSeconds: TimeInterval? = nil,
         youtubeVideoID: String? = nil,
         isVideo: Bool = false,
+        startTimeout: TimeInterval = 15.0,
     ) async throws {
         guard let factory = SilveranPlatform.audioPlayerFactory else {
             throw AudiobookSessionError.audiobookNotOpen
         }
 
-        if case .podcast(let currentID) = currentKind, currentID == episodeID,
-            podcastPlayer != nil
+        // Invalidate any earlier in-flight openPodcast immediately before the first await.
+        podcastSessionGeneration &+= 1
+        let generation = podcastSessionGeneration
+
+        if case .podcast(let currentID) = currentKind,
+            currentID == episodeID,
+            podcastMediaURL == audioURL,
+            podcastIsVideo == isVideo,
+            let existingPlayer = podcastPlayer
         {
-            // Same episode still attached — only keep it if transport actually
+            // Same episode & media stream still attached — only keep it if transport actually
             // progresses. A stalled player (Pause icon, playhead stuck at 0:00)
             // must tear down and reload the URL instead of a no-op .play.
+            let currentTime = await existingPlayer.currentTime
+            guard podcastSessionGeneration == generation else {
+                throw CancellationError()
+            }
             if !Self.podcastLooksStalled(
                 isPlaying: podcastIsPlaying,
-                currentTime: await podcastPlayer?.currentTime ?? 0,
+                currentTime: currentTime,
                 rate: podcastRate
             ) {
                 await configurePodcastBackgroundAudio()
-                try? await transport(.play)
-                if await waitForPodcastTimeProgress(timeout: 2.0) {
-                    return
+                guard podcastSessionGeneration == generation else {
+                    throw CancellationError()
+                }
+                let pauseToken = podcastPauseToken
+                await existingPlayer.play()
+                let reuseResult = await waitForPodcastTimeProgress(
+                    player: existingPlayer,
+                    generation: generation,
+                    pauseToken: pauseToken,
+                    timeout: min(startTimeout, 5.0)
+                )
+                switch reuseResult {
+                    case .progressed:
+                        startPodcastNowPlayingTicker()
+                        return
+                    case .superseded:
+                        throw CancellationError()
+                    case .failed, .timedOut:
+                        break
                 }
             }
-            await closePodcast()
+            guard podcastSessionGeneration == generation else {
+                throw CancellationError()
+            }
+            await teardownPodcastPlayerState()
         } else {
-            await closeCurrent()
+            await closePreviousSessionForPodcastOpen()
+        }
+
+        guard podcastSessionGeneration == generation else {
+            throw CancellationError()
         }
 
         let config = await SettingsActor.shared.config
+        guard podcastSessionGeneration == generation else {
+            throw CancellationError()
+        }
         let rate = min(max(config.playback.defaultPlaybackSpeed, 0.5), 10)
 
         try? await factory.prepareSession(longForm: true)
+        guard podcastSessionGeneration == generation else {
+            throw CancellationError()
+        }
         if isVideo {
             useMoviePlaybackSession()
         }
         let player = factory.makePlayer(profile: .smilSegment)
+        let loadedDuration: TimeInterval
         do {
-            let loaded = try await player.load(url: audioURL)
-            podcastDuration = duration ?? loaded
+            loadedDuration = try await player.load(url: audioURL)
         } catch {
+            await player.stop()
             throw AudiobookSessionError.localMediaUnavailable(episodeID)
         }
-        await player.setRate(rate)
-        await player.setEventHandler { event in
-            Task { await AudioSessionActor.shared.handlePodcastEvent(event) }
+        guard podcastSessionGeneration == generation else {
+            await player.stop()
+            throw CancellationError()
         }
 
+        await player.setRate(rate)
+        await player.setEventHandler { event in
+            Task { await AudioSessionActor.shared.handlePodcastEvent(event, generation: generation) }
+        }
+        guard podcastSessionGeneration == generation else {
+            await player.stop()
+            throw CancellationError()
+        }
+
+        // Defensive: ensure no prior podcastPlayer survives before installing the new one.
+        if let previous = podcastPlayer {
+            await previous.stop()
+            guard podcastSessionGeneration == generation else {
+                await player.stop()
+                throw CancellationError()
+            }
+        }
+
+        podcastDuration = duration ?? loadedDuration
         podcastPlayer = player
         podcastEpisodeID = episodeID
         podcastTitle = title
         podcastAuthor = author
+        podcastMediaURL = audioURL
+        podcastIsVideo = isVideo
         podcastRate = rate
         podcastIsPlaying = false
         podcastYouTubeVideoID = youtubeVideoID
@@ -356,16 +426,46 @@ public actor AudioSessionActor {
                 ? min(startAtSeconds, max(0, durationCap - 1))
                 : startAtSeconds
             await player.seek(to: capped)
+            guard podcastSessionGeneration == generation else {
+                await player.stop()
+                throw CancellationError()
+            }
         }
 
         await configureNowPlayingCommands(for: .podcast(episodeID))
         await configurePodcastBackgroundAudio()
+        guard podcastSessionGeneration == generation else {
+            await player.stop()
+            throw CancellationError()
+        }
+
         await publishPodcastState()
+        let pauseToken = podcastPauseToken
         await player.play()
-        guard await waitForPodcastTimeProgress(timeout: 5.0) else {
-            podcastIsPlaying = false
-            await publishPodcastState()
-            throw AudiobookSessionError.podcastStartFailed(episodeID)
+        let progressResult = await waitForPodcastTimeProgress(
+            player: player,
+            generation: generation,
+            pauseToken: pauseToken,
+            timeout: startTimeout
+        )
+        switch progressResult {
+            case .progressed:
+                break
+            case .superseded:
+                await player.stop()
+                throw CancellationError()
+            case .failed, .timedOut:
+                if podcastSessionGeneration == generation {
+                    await teardownPodcastPlayerState()
+                } else {
+                    await player.stop()
+                }
+                throw AudiobookSessionError.podcastStartFailed(episodeID)
+        }
+
+        guard podcastSessionGeneration == generation else {
+            await player.stop()
+            throw CancellationError()
         }
         startPodcastNowPlayingTicker()
         startYouTubePlayheadTickerIfNeeded()
@@ -380,9 +480,17 @@ public actor AudioSessionActor {
     /// True when the shared session is this episode and the playhead is moving.
     public func podcastIsActivelyProgressing(episodeID: String) async -> Bool {
         guard case .podcast(let currentID) = currentKind, currentID == episodeID,
-            podcastPlayer != nil
+            let player = podcastPlayer
         else { return false }
-        return await waitForPodcastTimeProgress(timeout: 0.9)
+        let generation = podcastSessionGeneration
+        let pauseToken = podcastPauseToken
+        let result = await waitForPodcastTimeProgress(
+            player: player,
+            generation: generation,
+            pauseToken: pauseToken,
+            timeout: 0.9
+        )
+        return result == .progressed
     }
 
     /// Stalled same-episode session: claims playing (or odd rate) but playhead ~0.
@@ -397,26 +505,89 @@ public actor AudioSessionActor {
         return false
     }
 
-    /// Poll until `currentTime` advances past the baseline, or timeout.
-    @discardableResult
-    private func waitForPodcastTimeProgress(timeout: TimeInterval) async -> Bool {
-        guard podcastPlayer != nil else { return false }
-        let baseline = await podcastPlayer?.currentTime ?? 0
+    private enum PodcastProgressWaitResult: Equatable {
+        case progressed
+        case superseded
+        case failed(String)
+        case timedOut
+    }
+
+    /// Poll a specific player until `currentTime` advances past the observed baseline,
+    /// the player reports a hard failure, a newer session supersedes this one, or timeout.
+    private func waitForPodcastTimeProgress(
+        player: any AudioPlaying,
+        generation: UInt64,
+        pauseToken: UInt64,
+        timeout: TimeInterval
+    ) async -> PodcastProgressWaitResult {
+        guard podcastSessionGeneration == generation, podcastPauseToken == pauseToken else {
+            return .superseded
+        }
+        let baseline = await player.currentTime
+        var minObserved = baseline
         let deadline = ContinuousClock.now + .seconds(timeout)
         while ContinuousClock.now < deadline {
-            let now = await podcastPlayer?.currentTime ?? 0
-            if now > baseline + 0.05 {
+            guard podcastSessionGeneration == generation, podcastPauseToken == pauseToken else {
+                return .superseded
+            }
+            let status = await player.playbackStatus
+            if case .failed(let detail) = status {
+                debugLog("[AudioSessionActor] podcast playback failed: \(detail)")
+                return .failed(detail)
+            }
+            let now = await player.currentTime
+            if now < minObserved {
+                minObserved = now
+            }
+            if now > minObserved + 0.05 {
+                guard podcastSessionGeneration == generation, podcastPauseToken == pauseToken else {
+                    return .superseded
+                }
                 podcastIsPlaying = true
                 await publishPodcastState()
-                return true
+                return .progressed
             }
             try? await Task.sleep(for: .milliseconds(120))
         }
-        return false
+        guard podcastSessionGeneration == generation, podcastPauseToken == pauseToken else {
+            return .superseded
+        }
+        let finalStatus = await player.playbackStatus
+        let finalTime = await player.currentTime
+        debugLog(
+            "[AudioSessionActor] podcast start timed out after \(timeout)s status=\(finalStatus) baseline=\(baseline) current=\(finalTime)"
+        )
+        return .timedOut
     }
 
     public func closePodcast() async {
-        guard case .podcast = currentKind else { return }
+        podcastSessionGeneration &+= 1
+        await teardownPodcastPlayerState()
+    }
+
+    private func closePreviousSessionForPodcastOpen() async {
+        switch currentKind {
+            case .audiobook:
+                await closeAudiobook()
+            case .readaloud:
+                await closeReadaloudArm()
+            case .podcast:
+                await teardownPodcastPlayerState()
+            case nil:
+                if podcastPlayer != nil {
+                    await teardownPodcastPlayerState()
+                }
+        }
+    }
+
+    private func teardownPodcastPlayerState() async {
+        let hadPodcastState: Bool
+        if case .podcast = currentKind {
+            hadPodcastState = true
+        } else {
+            hadPodcastState = podcastPlayer != nil || podcastEpisodeID != nil
+        }
+        guard hadPodcastState else { return }
         youtubePlayheadTask?.cancel()
         youtubePlayheadTask = nil
         podcastNowPlayingTask?.cancel()
@@ -426,17 +597,24 @@ public actor AudioSessionActor {
         sponsorBlockSegments = []
         sponsorBlockDidToastThisSession = false
         sponsorBlockSeekInFlight = false
-        await podcastPlayer?.stop()
+        let generationBeforeAwait = podcastSessionGeneration
+        let playerToStop = podcastPlayer
         podcastPlayer = nil
-        useSpokenAudioSession()
         podcastEpisodeID = nil
         podcastTitle = nil
         podcastAuthor = nil
+        podcastMediaURL = nil
+        podcastIsVideo = false
         podcastDuration = 0
         podcastIsPlaying = false
         podcastYouTubeVideoID = nil
-        currentKind = nil
+        if case .podcast = currentKind {
+            currentKind = nil
+        }
         artworkData = nil
+        await playerToStop?.stop()
+        guard podcastSessionGeneration == generationBeforeAwait else { return }
+        useSpokenAudioSession()
         notifyObservers(nil)
         notifySnapshotObservers(nil)
         await updateNowPlaying(nil)
@@ -504,7 +682,8 @@ public actor AudioSessionActor {
         return (episodeID, position, duration, finished)
     }
 
-    private func handlePodcastEvent(_ event: AudioPlayerEvent) async {
+    private func handlePodcastEvent(_ event: AudioPlayerEvent, generation: UInt64) async {
+        guard podcastSessionGeneration == generation else { return }
         switch event {
             case .didFinishPlaying:
                 podcastIsPlaying = false
@@ -517,6 +696,7 @@ public actor AudioSessionActor {
                     userInfo: ["episodeID": podcastEpisodeID as Any]
                 )
             case .interruptionBegan, .routeChanged:
+                podcastPauseToken &+= 1
                 podcastIsPlaying = false
                 podcastNowPlayingTask?.cancel()
                 podcastNowPlayingTask = nil
@@ -552,13 +732,13 @@ public actor AudioSessionActor {
         }
     }
 
-    /// Fetch SponsorBlock segments + poll playhead; auto-seek shared player (YouTube only).
+    /// Fetch SponsorBlock segments + poll playhead; auto-seek shared player (YouTube video only).
     private func startSponsorBlockSkipIfNeeded() {
         sponsorBlockSkipTask?.cancel()
         sponsorBlockSegments = []
         sponsorBlockDidToastThisSession = false
         sponsorBlockSeekInFlight = false
-        guard let videoID = podcastYouTubeVideoID, !videoID.isEmpty else {
+        guard podcastIsVideo, let videoID = podcastYouTubeVideoID, !videoID.isEmpty else {
             sponsorBlockSkipTask = nil
             return
         }
@@ -570,7 +750,7 @@ public actor AudioSessionActor {
                 categories: allCats
             )
             guard !Task.isCancelled, let self else { return }
-            guard await self.podcastYouTubeVideoID == videoID else { return }
+            guard await self.podcastIsVideo, await self.podcastYouTubeVideoID == videoID else { return }
             await self.setSponsorBlockSegments(segments)
 
             while !Task.isCancelled {
@@ -774,6 +954,7 @@ public actor AudioSessionActor {
             return
         }
 
+        await closePodcast()
         await teardown(syncReason: self.book == nil ? nil : .userClosedBook)
 
         let sessionID = UUID()
@@ -899,6 +1080,7 @@ public actor AudioSessionActor {
             return
         }
 
+        await closePodcast()
         await teardown(syncReason: self.book == nil ? nil : .userClosedBook)
 
         let sessionID = UUID()
@@ -975,6 +1157,7 @@ public actor AudioSessionActor {
             return .joinedLiveSession
         }
 
+        await closePodcast()
         await closeAudiobookArmIfActive()
 
         try await SMILPlayerActor.shared.loadBook(
@@ -1304,26 +1487,42 @@ public actor AudioSessionActor {
             case .podcast:
                 switch command {
                     case .play:
-                        await podcastPlayer?.play()
+                        guard let player = podcastPlayer else { break }
+                        let generation = podcastSessionGeneration
+                        let pauseToken = podcastPauseToken
+                        await player.play()
                         // Do not claim Pause/playing until the playhead moves.
-                        let advanced = await waitForPodcastTimeProgress(timeout: 1.6)
-                        podcastIsPlaying = advanced
-                        await publishPodcastState()
-                        if advanced {
-                            startPodcastNowPlayingTicker()
+                        let result = await waitForPodcastTimeProgress(
+                            player: player,
+                            generation: generation,
+                            pauseToken: pauseToken,
+                            timeout: 8.0
+                        )
+                        switch result {
+                            case .progressed:
+                                startPodcastNowPlayingTicker()
+                            case .superseded:
+                                break
+                            case .failed, .timedOut:
+                                if podcastSessionGeneration == generation,
+                                    podcastPauseToken == pauseToken
+                                {
+                                    await player.pause()
+                                    podcastIsPlaying = false
+                                    await publishPodcastState()
+                                }
                         }
                     case .pause:
+                        podcastPauseToken &+= 1
                         await podcastPlayer?.pause()
                         podcastIsPlaying = false
                         podcastNowPlayingTask?.cancel()
                         podcastNowPlayingTask = nil
                         await publishPodcastState()
-                        if podcastYouTubeVideoID != nil {
-                            NotificationCenter.default.post(
-                                name: Notification.Name("punkRallyPodcastShouldPersistProgress"),
-                                object: nil
-                            )
-                        }
+                        NotificationCenter.default.post(
+                            name: Notification.Name("punkRallyPodcastShouldPersistProgress"),
+                            object: nil
+                        )
                     case .togglePlayPause:
                         if podcastIsPlaying {
                             try await transport(.pause)

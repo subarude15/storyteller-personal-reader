@@ -16,6 +16,14 @@ public enum AudioPlayerEvent: Sendable {
     case routeChanged(shouldPause: Bool)
 }
 
+public enum AudioPlaybackStatus: Equatable, Sendable {
+    case unknown
+    case buffering
+    case playing
+    case paused
+    case failed(String)
+}
+
 /// One playback instance. Implementations own the underlying player and the
 /// delivery of player events; orchestration (entry state machines, chapter
 /// logic, progress) lives in the core actors that drive this protocol.
@@ -28,10 +36,17 @@ public protocol AudioPlaying: AnyObject, Sendable {
     func seek(to seconds: TimeInterval) async
     var currentTime: TimeInterval { get async }
     var duration: TimeInterval { get async }
+    var playbackStatus: AudioPlaybackStatus { get async }
     /// Desired rate; applies immediately if playing, otherwise on next play.
     func setRate(_ rate: Double) async
     func setVolume(_ volume: Double) async
     func setEventHandler(_ handler: @escaping @Sendable (AudioPlayerEvent) -> Void) async
+}
+
+public extension AudioPlaying {
+    var playbackStatus: AudioPlaybackStatus {
+        get async { .unknown }
+    }
 }
 
 #if canImport(AVFoundation)

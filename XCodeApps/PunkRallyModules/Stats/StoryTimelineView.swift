@@ -185,11 +185,24 @@ struct StoryTimelineView: View {
 
     @MainActor
     private func openPodcast(_ entry: PodcastRecentEntry) async {
+        let local = PodcastDownloadStore.shared.localAudioURL(for: entry.episodeID)
+        let remote = entry.resolvedRemoteAudioURL
+            ?? PodcastDownloadStore.shared.record(for: entry.episodeID)?.remoteAudioURL
+        let playURL: URL
+        let mediaKind: PRPodcastMediaKind
+        if entry.mediaKind == .audio || entry.audioURL.isFileURL {
+            guard let resolved = local ?? remote else { return }
+            playURL = resolved
+            mediaKind = .audio
+        } else {
+            playURL = entry.audioURL
+            mediaKind = entry.mediaKind
+        }
         var userInfo: [String: Any] = [
             "episodeID": entry.episodeID,
             "title": entry.title,
-            "audioURL": entry.audioURL,
-            "mediaKind": entry.mediaKind.rawValue,
+            "audioURL": playURL,
+            "mediaKind": mediaKind.rawValue,
         ]
         userInfo["showTitle"] = entry.showTitle
         if let duration = entry.durationSeconds {
@@ -200,6 +213,12 @@ struct StoryTimelineView: View {
         }
         if let feed = entry.feedURL {
             userInfo["feedURL"] = feed
+        }
+        if let youtube = entry.youtubeURL {
+            userInfo["youtubeURL"] = youtube
+        }
+        if let remote {
+            userInfo["rssAudioURL"] = remote
         }
         NotificationCenter.default.post(
             name: .punkRallyPlayPodcastEpisode,

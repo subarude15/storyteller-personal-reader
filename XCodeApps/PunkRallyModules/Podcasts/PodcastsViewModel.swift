@@ -237,6 +237,9 @@ final class PodcastsViewModel {
         if let youtube = episode.watchOnYouTubeURL {
             userInfo["youtubeURL"] = youtube
         }
+        if let rssAudio = episode.audioURL {
+            userInfo["rssAudioURL"] = rssAudio
+        }
 
         PodcastRecentStore.shared.record(
             PodcastRecentEntry(
@@ -250,7 +253,8 @@ final class PodcastsViewModel {
                 mediaKind: mediaKind,
                 lastTouched: Date(),
                 progress: Self.recentProgress(for: episode),
-                youtubeURL: episode.watchOnYouTubeURL
+                youtubeURL: episode.watchOnYouTubeURL,
+                rssAudioURL: episode.audioURL
             )
         )
 
@@ -289,6 +293,9 @@ final class PodcastsViewModel {
             if let feedURL {
                 userInfo["feedURL"] = feedURL
             }
+            if let rssAudio = episode.audioURL {
+                userInfo["rssAudioURL"] = rssAudio
+            }
 
             PodcastRecentStore.shared.record(
                 PodcastRecentEntry(
@@ -302,7 +309,8 @@ final class PodcastsViewModel {
                     mediaKind: .video,
                     lastTouched: Date(),
                     progress: Self.recentProgress(for: episode, youtubeURL: watchURL),
-                    youtubeURL: watchURL
+                    youtubeURL: watchURL,
+                    rssAudioURL: episode.audioURL
                 )
             )
 

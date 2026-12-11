@@ -29,6 +29,7 @@ public struct PunkRallyTabView: View {
     @State private var showSettings = false
     @State private var shellToastMessage: String?
     @State private var shellToastTask: Task<Void, Never>?
+    @State private var pendingPodcastPlayTask: Task<Void, Never>?
     @State private var podcastPresenter = PodcastPlayerPresenter.shared
     @State private var moreTabBadge = 0
 
@@ -442,11 +443,14 @@ public struct PunkRallyTabView: View {
             coverURL: coverURL,
             youtubeURL: youtubeURL
         )
-        Task {
+        pendingPodcastPlayTask?.cancel()
+        pendingPodcastPlayTask = Task {
             // Pull remote playheads before resume (soft timeout; offline keeps local).
             await PodcastSyncCoordinator.shared.syncNow(reason: "beforePlay")
+            guard !Task.isCancelled else { return }
             if episode.youtubeVideoID != nil {
                 await YouTubePlayheadSyncCoordinator.shared.syncNow(reason: "beforePlay")
+                guard !Task.isCancelled else { return }
             }
             await podcastPresenter.play(episode)
         }
@@ -467,6 +471,7 @@ public struct PunkRallyTabView: View {
         let coverURL = userInfo["coverURL"] as? URL
         let feedURL = userInfo["feedURL"] as? URL
         let youtubeURL = userInfo["youtubeURL"] as? URL
+        let rssAudioURL = userInfo["rssAudioURL"] as? URL
 
         let progress: Double = {
             if let youtubeURL,
@@ -493,7 +498,8 @@ public struct PunkRallyTabView: View {
                 mediaKind: mediaKind,
                 lastTouched: Date(),
                 progress: progress,
-                youtubeURL: youtubeURL
+                youtubeURL: youtubeURL,
+                rssAudioURL: rssAudioURL
             )
         )
         NotificationCenter.default.post(name: .punkRallyHomeQueueDidChange, object: nil)
@@ -530,6 +536,7 @@ private struct HomeTabView: View {
     @State private var liveAudioObserverID: UUID?
     @State private var statsTick = 0
     @State private var mediumPickerItem: HomeMixedItem? = nil
+    @State private var homeOpenGeneration: UInt64 = 0
 
     /// Media a Home item actually has, in a stable pick order (readaloud, audiobook, ebook).
     private struct AvailableMedium: Identifiable {
@@ -1069,6 +1076,8 @@ private struct HomeTabView: View {
     @MainActor
     private func openMixedItem(_ item: HomeMixedItem?) async {
         guard let item else { return }
+        homeOpenGeneration &+= 1
+        let generation = homeOpenGeneration
         switch item {
             case .book(let book, _, _, _):
                 guard let vm = mediaViewModel else { return }
@@ -1087,6 +1096,7 @@ private struct HomeTabView: View {
                         let pick = try await PodcastYouTubeResolver.shared.resolve(
                             watchURL: watchURL
                         )
+                        guard homeOpenGeneration == generation else { return }
                         var userInfo: [String: Any] = [
                             "episodeID": entry.episodeID,
                             "title": entry.title,
@@ -1104,17 +1114,27 @@ private struct HomeTabView: View {
                         if let feed = entry.feedURL {
                             userInfo["feedURL"] = feed
                         }
+                        if let rssAudio = entry.resolvedRemoteAudioURL
+                            ?? PodcastDownloadStore.shared.record(for: entry.episodeID)?.remoteAudioURL
+                        {
+                            userInfo["rssAudioURL"] = rssAudio
+                        }
                         NotificationCenter.default.post(
                             name: .punkRallyPlayPodcastEpisode,
                             object: nil,
                             userInfo: userInfo
                         )
                     } catch {
+                        guard homeOpenGeneration == generation else { return }
                         NotificationCenter.default.post(
                             name: .punkRallyYouTubeResolveFailed,
                             object: nil
                         )
                     }
+                    return
+                }
+                if entry.mediaKind == .audio {
+                    await openPodcastAudio(entry, generation: generation)
                     return
                 }
                 var userInfo: [String: Any] = [
@@ -1132,6 +1152,9 @@ private struct HomeTabView: View {
                 }
                 if let feed = entry.feedURL {
                     userInfo["feedURL"] = feed
+                }
+                if let rssAudio = entry.resolvedRemoteAudioURL {
+                    userInfo["rssAudioURL"] = rssAudio
                 }
                 NotificationCenter.default.post(
                     name: .punkRallyPlayPodcastEpisode,
@@ -1222,12 +1245,33 @@ private struct HomeTabView: View {
     }
 
     @MainActor
-    private func openPodcastAudio(_ entry: PodcastRecentEntry) async {
+    private func openPodcastAudio(
+        _ entry: PodcastRecentEntry,
+        generation existingGeneration: UInt64? = nil
+    ) async {
+        let generation: UInt64
+        if let existingGeneration {
+            generation = existingGeneration
+        } else {
+            homeOpenGeneration &+= 1
+            generation = homeOpenGeneration
+        }
+
+        guard let resolved = await resolvePlayableAudioURL(for: entry) else {
+            guard homeOpenGeneration == generation else { return }
+            NotificationCenter.default.post(name: .punkRallyOpenPlayerFailed, object: nil)
+            return
+        }
+        guard homeOpenGeneration == generation else { return }
+
+        let watchURL =
+            entry.youtubeURL
+            ?? PodcastMatchedYouTubeStore.shared.watchURL(for: entry.episodeID)
         var userInfo: [String: Any] = [
             "episodeID": entry.episodeID,
             "title": entry.title,
-            "audioURL": entry.audioURL,
-            "mediaKind": entry.mediaKind.rawValue,
+            "audioURL": resolved.playURL,
+            "mediaKind": PRPodcastMediaKind.audio.rawValue,
         ]
         userInfo["showTitle"] = entry.showTitle
         if let duration = entry.durationSeconds {
@@ -1239,11 +1283,83 @@ private struct HomeTabView: View {
         if let feed = entry.feedURL {
             userInfo["feedURL"] = feed
         }
+        if let watchURL {
+            userInfo["youtubeURL"] = watchURL
+        }
+        if let remoteAudio = resolved.remoteAudioURL {
+            userInfo["rssAudioURL"] = remoteAudio
+        }
         NotificationCenter.default.post(
             name: .punkRallyPlayPodcastEpisode,
             object: nil,
             userInfo: userInfo
         )
+    }
+
+    /// Resolves a playable audio URL for a recent podcast entry:
+    /// 1) current local download (re-resolved against the active app container),
+    /// 2) download ledger's remote audio URL,
+    /// 3) preserved RSS audio URL on the recent entry,
+    /// 4) live RSS feed lookup (heals legacy entries overwritten by video plays or stale file URLs).
+    @MainActor
+    private func resolvePlayableAudioURL(
+        for entry: PodcastRecentEntry
+    ) async -> (playURL: URL, remoteAudioURL: URL?)? {
+        let downloadRecord = PodcastDownloadStore.shared.record(for: entry.episodeID)
+        let remoteFromLedger = downloadRecord?.remoteAudioURL.flatMap { $0.isFileURL ? nil : $0 }
+        let remoteKnown = entry.resolvedRemoteAudioURL ?? remoteFromLedger
+
+        if let local = PodcastDownloadStore.shared.localAudioURL(for: entry.episodeID) {
+            return (local, remoteKnown)
+        }
+        if let remoteKnown {
+            return (remoteKnown, remoteKnown)
+        }
+        if let recovered = await recoverRSSAudioURL(for: entry) {
+            PodcastRecentStore.shared.updateRSSAudioURL(recovered, for: entry.episodeID)
+            return (recovered, recovered)
+        }
+        return nil
+    }
+
+    @MainActor
+    private func recoverRSSAudioURL(for entry: PodcastRecentEntry) async -> URL? {
+        var candidates: [URL] = []
+        if let feedURL = entry.feedURL {
+            candidates.append(feedURL)
+        }
+        let subscriptions = PodcastSubscriptionStore.shared.loadSubscriptions()
+        if let showTitle = entry.showTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !showTitle.isEmpty
+        {
+            for sub in subscriptions where sub.title?.caseInsensitiveCompare(showTitle) == .orderedSame {
+                if !candidates.contains(sub.feedURL) {
+                    candidates.append(sub.feedURL)
+                }
+            }
+        }
+        for sub in subscriptions {
+            if !candidates.contains(sub.feedURL) {
+                candidates.append(sub.feedURL)
+            }
+        }
+
+        for feedURL in candidates {
+            var request = URLRequest(url: feedURL)
+            request.setValue("ink-amp/1.0 (RSS Podcast Client)", forHTTPHeaderField: "User-Agent")
+            request.timeoutInterval = 10
+            guard
+                let (data, response) = try? await URLSession.shared.data(for: request),
+                let http = response as? HTTPURLResponse,
+                http.statusCode == 200,
+                let show = RSSPodcastParser().parse(data, feedURL: feedURL),
+                let episode = show.episodes.first(where: { $0.id == entry.episodeID }),
+                let audioURL = episode.audioURL,
+                !audioURL.isFileURL
+            else { continue }
+            return audioURL
+        }
+        return nil
     }
 
     /// Widget / deep link: a specific Up next row opens that item; otherwise

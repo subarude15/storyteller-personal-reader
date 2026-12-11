@@ -475,7 +475,14 @@ public struct PodcastPlayerView: View {
                     isLoading: isOpening,
                     action: {
                         guard !isOpening else { return }
-                        Task { try? await AudioSessionActor.shared.transport(.togglePlayPause) }
+                        Task {
+                            let currentKind = await AudioSessionActor.shared.currentSessionKind()
+                            if case .podcast(let activeID) = currentKind, activeID == live.id {
+                                try? await AudioSessionActor.shared.transport(.togglePlayPause)
+                            } else {
+                                _ = await presenter.play(live)
+                            }
+                        }
                     },
                 )
 
