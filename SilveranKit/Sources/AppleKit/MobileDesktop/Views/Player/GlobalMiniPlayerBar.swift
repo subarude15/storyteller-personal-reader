@@ -127,48 +127,104 @@ struct GlobalMiniPlayerBar: View {
     }
 
     private func barContent(_ snapshot: AudioSessionSnapshot) -> some View {
-        HStack(spacing: 10) {
-            coverThumb(for: snapshot)
-                .contentShape(Rectangle())
-                .onTapGesture { presenter.expandMiniPlayer() }
+        let progress = progressFraction(for: snapshot)
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                coverThumb(for: snapshot)
+                    .contentShape(Rectangle())
+                    .onTapGesture { presenter.expandMiniPlayer() }
 
-            Text(snapshot.title ?? "Now Playing")
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(snapshot.title ?? "Now Playing")
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                    if let subtitle = subtitleText(for: snapshot) {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { presenter.expandMiniPlayer() }
 
-            Button {
-                Task { try? await AudioSessionActor.shared.transport(.togglePlayPause) }
-            } label: {
-                Image(systemName: snapshot.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-                    .background(Circle().fill(Color.primary.opacity(0.1)))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(snapshot.isPlaying ? "Pause" : "Play")
+                Button {
+                    Task { try? await AudioSessionActor.shared.transport(.togglePlayPause) }
+                } label: {
+                    Image(systemName: snapshot.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                        .background(Circle().fill(Color.primary.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(snapshot.isPlaying ? "Pause" : "Play")
 
-            Button {
-                presenter.stopSession()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                Button {
+                    presenter.stopSession()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop playback")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Stop playback")
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+
+            if progress > 0 {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.10))
+                        Rectangle()
+                            .fill(Color(red: 0.910, green: 0.365, blue: 0.016))
+                            .frame(width: geo.size.width * progress)
+                    }
+                }
+                .frame(height: 2.5)
+                .accessibilityHidden(true)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .modifier(MiniPlayerGlassModifier())
         .padding(.horizontal, 8)
         .padding(.bottom, 4)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: snapshot.isPlaying)
+    }
+
+    private func progressFraction(for snapshot: AudioSessionSnapshot) -> Double {
+        if snapshot.durationSeconds > 0 {
+            return min(max(snapshot.elapsedSeconds / snapshot.durationSeconds, 0), 1)
+        }
+        return min(max(snapshot.bookProgress, 0), 1)
+    }
+
+    private func subtitleText(for snapshot: AudioSessionSnapshot) -> String? {
+        var parts: [String] = []
+        if let chapter = snapshot.chapterLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !chapter.isEmpty
+        {
+            parts.append(chapter)
+        }
+        if snapshot.durationSeconds > 0, snapshot.remainingSeconds > 0 {
+            parts.append("\(Self.formatRemaining(snapshot.remainingSeconds)) left")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func formatRemaining(_ seconds: TimeInterval) -> String {
+        let totalMinutes = max(1, Int((seconds / 60).rounded()))
+        let h = totalMinutes / 60
+        let m = totalMinutes % 60
+        if h > 0 {
+            return m > 0 ? "\(h)h \(m)m" : "\(h)h"
+        }
+        return "\(m)m"
     }
 
     @ViewBuilder

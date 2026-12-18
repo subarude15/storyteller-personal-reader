@@ -342,130 +342,107 @@ extension SettingsView {
 #else
 extension SettingsView {
     fileprivate var iosContent: some View {
-        NavigationStack {
-            Form {
-                Section("General") {
-                    GeneralSettingsFields(sync: $config.sync)
-                }
+        Form {
+            Section("General") {
+                GeneralSettingsFields(sync: $config.sync)
+            }
 
-                GeneralSettingsFields(sync: $config.sync).autoNavigateSection
+            GeneralSettingsFields(sync: $config.sync).autoNavigateSection
 
-                Section("Tab Bar") {
-                    Picker("First Tab", selection: $config.library.tabBarSlot1) {
-                        ForEach(ConfigurableTab.allCases) { tab in
-                            Text(tab.label).tag(tab.rawValue)
-                        }
-                    }
-                    Picker("Second Tab", selection: $config.library.tabBarSlot2) {
-                        ForEach(ConfigurableTab.allCases) { tab in
-                            Text(tab.label).tag(tab.rawValue)
-                        }
+            Section {
+                Toggle("Tap Cover to Play", isOn: $config.library.tapToPlayPreferredPlayer)
+                if config.library.tapToPlayPreferredPlayer {
+                    Picker(
+                        "When Both Available",
+                        selection: $config.library.preferAudioOverEbook,
+                    ) {
+                        Text("Prefer Ebook").tag(false)
+                        Text("Prefer Audiobook").tag(true)
                     }
                 }
-
-                Section {
-                    Toggle("Tap Cover to Play", isOn: $config.library.tapToPlayPreferredPlayer)
-                    if config.library.tapToPlayPreferredPlayer {
-                        Picker(
-                            "When Both Available",
-                            selection: $config.library.preferAudioOverEbook,
-                        ) {
-                            Text("Prefer Ebook").tag(false)
-                            Text("Prefer Audiobook").tag(true)
-                        }
-                    }
-                } header: {
-                    Text("Library")
-                } footer: {
-                    if config.library.tapToPlayPreferredPlayer {
-                        Text(
-                            "Tapping a book cover opens the preferred player if media is downloaded. Readaloud always takes priority. Long press to access book details via context menu."
-                        )
-                    } else {
-                        Text(
-                            "When enabled, tapping a book cover opens the preferred player instead of book details."
-                        )
-                    }
-                }
-
-                Section("Book Sources") {
-                    NavigationLink {
-                        StorytellerServerSettingsView()
-                    } label: {
-                        Label("Book Sources", systemImage: "externaldrive")
-                    }
-                }
-
-                Section("Data Sources") {
-                    NavigationLink {
-                        DataSourcesSettingsView()
-                    } label: {
-                        Label("Data Sources", systemImage: "antenna.radiowaves.left.and.right")
-                    }
-                }
-
-                Section("Debrid") {
-                    NavigationLink {
-                        DebridSettingsView()
-                    } label: {
-                        Label("Debrid Settings", systemImage: "bolt.horizontal.circle")
-                    }
-                }
-
-                Section("Podcasts") {
-                    NavigationLink {
-                        PodcastDownloadsSettingsView()
-                    } label: {
-                        Label("Downloads", systemImage: "arrow.down.circle")
-                    }
-                }
-
-                Section {
-                    StatsLastSyncSettingsRow()
-                } header: {
-                    Text("Stats")
-                } footer: {
+            } header: {
+                Text("Library")
+            } footer: {
+                if config.library.tapToPlayPreferredPlayer {
                     Text(
-                        "Minutes sync across your devices when Storyteller is signed in (same account as place sync). Tap the row to retry sync."
+                        "Tapping a book cover opens the preferred player if media is downloaded. Readaloud always takes priority. Long press to access book details via context menu."
                     )
-                }
-
-                Section {
-                    YouTubePlayheadLastSyncSettingsRow()
-                } header: {
-                    Text("YouTube playheads")
-                } footer: {
+                } else {
                     Text(
-                        "Matched YouTube resume points sync across your devices when Storyteller is signed in (same account as Stats). Offline resume still uses the local playhead. Tap the row to retry sync."
+                        "When enabled, tapping a book cover opens the preferred player instead of book details."
                     )
-                }
-
-                Section {
-                    PodcastSyncLastSyncSettingsRow()
-                } header: {
-                    Text("Podcast sync")
-                } footer: {
-                    Text(
-                        "Subscriptions and episode playheads sync across your devices when Storyteller is signed in (same account as Stats). Downloads stay on each device. Tap the row to retry sync."
-                    )
-                }
-
-                Section {
-                    NavigationLink {
-                        IOSDebugLogView()
-                    } label: {
-                        Label("Debug Log", systemImage: "doc.text")
-                    }
-                }
-
-                Section {
-                    LabeledContent("Build", value: PunkRallyBuildIdentity.stamp)
-                } footer: {
-                    Text("AltStore identity stamp (America/New_York MMDDYY.HHmm).")
                 }
             }
-            .navigationTitle("Settings")
+
+            Section("Book Sources") {
+                NavigationLink {
+                    StorytellerServerSettingsView()
+                } label: {
+                    Label("Book Sources", systemImage: "externaldrive")
+                }
+            }
+
+            Section("Data Sources") {
+                NavigationLink {
+                    DataSourcesSettingsView()
+                } label: {
+                    Label("Data Sources", systemImage: "antenna.radiowaves.left.and.right")
+                }
+            }
+
+            Section("Debrid") {
+                NavigationLink {
+                    DebridSettingsView()
+                } label: {
+                    Label("Debrid Settings", systemImage: "bolt.horizontal.circle")
+                }
+            }
+
+            Section("Podcasts") {
+                NavigationLink {
+                    PodcastDownloadsSettingsView()
+                } label: {
+                    Label("Downloads", systemImage: "arrow.down.circle")
+                }
+            }
+
+            Section {
+                StatsLastSyncSettingsRow()
+                YouTubePlayheadLastSyncSettingsRow()
+                PodcastSyncLastSyncSettingsRow()
+                Button {
+                    NotificationCenter.default.post(name: .punkRallyRetryStatsSync, object: nil)
+                    NotificationCenter.default.post(
+                        name: .punkRallyRetryYouTubePlayheadSync,
+                        object: nil
+                    )
+                    NotificationCenter.default.post(name: .punkRallyRetryPodcastSync, object: nil)
+                } label: {
+                    Label("Sync all now", systemImage: "arrow.triangle.2.circlepath")
+                }
+            } header: {
+                Text("Sync")
+            } footer: {
+                Text(
+                    "Stats, podcast subscriptions, and playheads sync across your devices when Storyteller is signed in. Downloads stay on each device. Tap any row to retry."
+                )
+            }
+
+            Section {
+                NavigationLink {
+                    IOSDebugLogView()
+                } label: {
+                    Label("Debug Log", systemImage: "doc.text")
+                }
+            }
+
+            Section {
+                LabeledContent("Build", value: PunkRallyBuildIdentity.stamp)
+            } footer: {
+                Text("AltStore identity stamp (America/New_York MMDDYY.HHmm).")
+            }
         }
+        .navigationTitle("Settings")
     }
 }
 

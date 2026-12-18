@@ -15,6 +15,7 @@ import SwiftUI
 extension Notification.Name {
     public static let punkRallyShowShelf = Notification.Name("punkRallyShowShelf")
     public static let punkRallyShowStats = Notification.Name("punkRallyShowStats")
+    public static let punkRallyShowPodcasts = Notification.Name("punkRallyShowPodcasts")
     public static let punkRallyOpenPlayer = Notification.Name("punkRallyOpenPlayer")
     public static let punkRallyOpenPlayerFailed = Notification.Name("punkRallyOpenPlayerFailed")
     /// PodcastsViewModel.play(episode:) → host shell: open the episode on the
@@ -404,6 +405,13 @@ public extension View {
 /// Wrapper around Silveran's internal `DownloadedContentView`, plus an optional
 /// podcast-downloads strip and prune footer (RSS only — never Storyteller media).
 public struct PunkRallyShelfView: View {
+    private enum ShelfSegment: String, CaseIterable, Identifiable {
+        case books = "Books"
+        case podcasts = "Podcasts"
+        var id: String { rawValue }
+    }
+
+    @State private var segment: ShelfSegment = .books
     @State private var searchText = ""
     @State private var showSettings = false
     @State private var showOfflineSheet = false
@@ -413,50 +421,46 @@ public struct PunkRallyShelfView: View {
 
     public var body: some View {
         NavigationStack {
-            DownloadedContentView(searchText: searchText)
-                .environment(\.mediaGridTapOpensPlayer, true)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    VStack(spacing: 0) {
-                        PodcastShelfDownloadsStrip(store: downloadStore, searchText: searchText)
-                        if downloadStore.settings.lastPruneCount > 0 {
-                            Button {
-                                showSettings = true
-                            } label: {
-                                HStack {
-                                    Text(
-                                        "Pruned \(downloadStore.settings.lastPruneCount) episode\(downloadStore.settings.lastPruneCount == 1 ? "" : "s") · Settings"
-                                    )
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .background(.bar)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(
-                                "Pruned \(downloadStore.settings.lastPruneCount) episodes. Open Settings."
-                            )
-                        }
+            VStack(spacing: 0) {
+                Picker("Shelf section", selection: $segment) {
+                    ForEach(ShelfSegment.allCases) { value in
+                        Text(value.rawValue).tag(value)
                     }
                 }
-                .iOSLibraryToolbar(
-                    showSettings: $showSettings,
-                    showOfflineSheet: $showOfflineSheet
-                )
-                .searchable(
-                    text: $searchText,
-                    placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: "Search"
-                )
-                .libraryNavigationDestinations(
-                    showSettings: $showSettings,
-                    showOfflineSheet: $showOfflineSheet
-                )
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+
+                Group {
+                    switch segment {
+                    case .books:
+                        DownloadedContentView(searchText: searchText, navigationTitle: "Shelf")
+                            .environment(\.mediaGridTapOpensPlayer, true)
+                    case .podcasts:
+                        PodcastShelfDownloadsList(
+                            store: downloadStore,
+                            searchText: searchText,
+                            onOpenSettings: { showSettings = true }
+                        )
+                        .navigationTitle("Shelf")
+                        .navigationBarTitleDisplayMode(.inline)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .iOSLibraryToolbar(
+                showSettings: $showSettings,
+                showOfflineSheet: $showOfflineSheet
+            )
+            .searchable(
+                text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: segment == .books ? "Search downloaded books" : "Search downloaded podcasts"
+            )
+            .libraryNavigationDestinations(
+                showSettings: $showSettings,
+                showOfflineSheet: $showOfflineSheet
+            )
         }
         .punkRallySheets(
             showSettings: $showSettings,
@@ -465,10 +469,11 @@ public struct PunkRallyShelfView: View {
     }
 }
 
-/// Compact list of offline RSS episodes on Shelf (separate from book downloads).
-private struct PodcastShelfDownloadsStrip: View {
+/// Full-height list of offline RSS episodes on Shelf (separate from book downloads).
+private struct PodcastShelfDownloadsList: View {
     let store: PodcastDownloadStore
     let searchText: String
+    let onOpenSettings: () -> Void
 
     private var downloads: [PodcastDownloadRecord] {
         let all = store.allDownloads()
@@ -481,26 +486,63 @@ private struct PodcastShelfDownloadsStrip: View {
     }
 
     var body: some View {
-        if !downloads.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Podcast downloads")
-                    .font(.caption.weight(.semibold))
+        if downloads.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 40))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(downloads) { record in
-                            PodcastShelfDownloadRow(record: record, store: store)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                Text(searchText.isEmpty ? "No downloaded episodes" : "No matching episodes")
+                    .font(.headline)
+                Text(
+                    searchText.isEmpty
+                        ? "Download episodes from the Podcasts tab to listen offline."
+                        : "Try a different search term."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+                if store.settings.lastPruneCount > 0 {
+                    pruneBanner
+                        .padding(.top, 12)
                 }
             }
-            .background(.bar)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List {
+                Section {
+                    ForEach(downloads) { record in
+                        PodcastShelfDownloadRow(record: record, store: store)
+                    }
+                }
+                if store.settings.lastPruneCount > 0 {
+                    Section {
+                        pruneBanner
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
         }
+    }
+
+    private var pruneBanner: some View {
+        Button(action: onOpenSettings) {
+            HStack {
+                Text(
+                    "Pruned \(store.settings.lastPruneCount) episode\(store.settings.lastPruneCount == 1 ? "" : "s") · Settings"
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            "Pruned \(store.settings.lastPruneCount) episodes. Open Settings."
+        )
     }
 }
 
@@ -509,48 +551,61 @@ private struct PodcastShelfDownloadRow: View {
     let store: PodcastDownloadStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 12) {
             ZStack(alignment: .bottomTrailing) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.secondary.opacity(0.12))
-                    .frame(width: 72, height: 72)
+                    .frame(width: 52, height: 52)
                     .overlay(
                         Image(systemName: "mic.fill")
-                            .font(.title2)
+                            .font(.title3)
                             .foregroundStyle(.secondary)
                     )
                 Image(systemName: "arrow.down.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.blue)
-                    .padding(4)
-            }
-            Text(record.title)
-                .font(.caption.weight(.medium))
-                .lineLimit(2)
-                .frame(width: 88, alignment: .leading)
-            HStack(spacing: 4) {
-                Text("POD")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.blue)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.blue.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                Text(record.adStripState.chipLabel)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(adStripChipColor(record.adStripState))
-            }
-            if let label = PlaybackFinishabilityCopy.label(
-                progress: record.progress,
-                durationSeconds: record.durationSeconds
-            ) {
-                Text(label)
                     .font(.caption2)
+                    .foregroundStyle(.blue)
+                    .padding(3)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(record.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                if let showTitle = record.showTitle, !showTitle.isEmpty {
+                    Text(showTitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    Text("POD")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    Text(record.adStripState.chipLabel)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(adStripChipColor(record.adStripState))
+                    if let label = PlaybackFinishabilityCopy.label(
+                        progress: record.progress,
+                        durationSeconds: record.durationSeconds
+                    ) {
+                        Text(label)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            if record.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .frame(width: 88, alignment: .leading)
             }
         }
-        .frame(width: 88, alignment: .leading)
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture {
             play(record)
@@ -685,7 +740,7 @@ public struct PunkRallyLibraryView: View {
                 Group {
                     switch segment {
                     case .library:
-                        BooksContentView(searchText: searchText)
+                        BooksContentView(searchText: searchText, navigationTitle: "Library")
                             .environment(\.mediaGridTapOpensPlayer, true)
                     case .explore:
                         ExploreRootView(store: exploreStore)

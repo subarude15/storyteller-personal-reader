@@ -139,6 +139,9 @@ public struct PunkRallyTabView: View {
             .onReceive(NotificationCenter.default.publisher(for: .punkRallyShowStats)) { _ in
                 selectedTab = .stats
             }
+            .onReceive(NotificationCenter.default.publisher(for: .punkRallyShowPodcasts)) { _ in
+                selectedTab = .podcasts
+            }
             .onReceive(NotificationCenter.default.publisher(for: .punkRallyOpenContinue)) { _ in
                 selectedTab = .home
                 NotificationCenter.default.post(name: .punkRallyPerformContinue, object: nil)
@@ -329,6 +332,9 @@ private struct HomeTabView: View {
     @State private var showSettings = false
     @State private var showMotivationSettings = false
     @State private var showOfflineSheet = false
+    @State private var showConnectServer = false
+    @State private var hasStorytellerSource: Bool? = nil
+    @State private var isRefreshing = false
     @State private var podcastStore = PodcastDownloadStore.shared
     @State private var queueTick = 0
     @State private var tracker = SessionTracker.shared
@@ -339,6 +345,15 @@ private struct HomeTabView: View {
 
     private var chrome: PunkRallyTheme.Chrome {
         PunkRallyTheme.Chrome(scheme: colorScheme)
+    }
+
+    private var greetingText: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+            case 5..<12: return "Good morning"
+            case 12..<17: return "Good afternoon"
+            default: return "Good evening"
+        }
     }
 
     private var mixedQueue: (continueItem: HomeMixedItem?, upNext: [HomeMixedItem]) {
@@ -360,6 +375,7 @@ private struct HomeTabView: View {
     }
 
     private var syncState: SyncChipView.SyncState {
+        if isRefreshing { return .syncing }
         guard let vm = mediaViewModel else { return .synced }
         if vm.hasServerConnectionIssue {
             let offlineCount = vm.library.bookMetaData.filter { item in
@@ -379,12 +395,18 @@ private struct HomeTabView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     greetingHeader
+                    if hasStorytellerSource == false {
+                        connectServerCard
+                    }
                     continueHero
                     upNextRow
                     statsStrip
                 }
                 .padding(.horizontal, PunkRallyTheme.Metric.screenInset)
                 .padding(.vertical, 12)
+            }
+            .refreshable {
+                await refreshHome()
             }
             .background(chrome.bg)
             .navigationTitle("ink+amp")
@@ -421,12 +443,26 @@ private struct HomeTabView: View {
             .onAppear {
                 queueTick &+= 1
                 statsTick &+= 1
+                Task { await refreshStorytellerSourceStatus() }
                 Task { await mediaViewModel?.refreshMetadata(source: "HomeMixed") }
                 Task { await publishContinueWidget() }
                 Task {
                     liveAudioSnapshot = await AudioSessionActor.shared.currentSnapshot()
                     liveAudioSnapshotObservedAt = Date()
                     await motivation.refreshNotifications()
+                }
+            }
+            .onChange(of: showSettings) { _, isPresented in
+                if !isPresented {
+                    Task { await refreshStorytellerSourceStatus() }
+                }
+            }
+            .onChange(of: showConnectServer) { _, isPresented in
+                if !isPresented {
+                    Task {
+                        await refreshStorytellerSourceStatus()
+                        await mediaViewModel?.refreshMetadata(source: "HomeConnectDismiss")
+                    }
                 }
             }
             .onChange(of: mixedQueue.continueItem?.id) { _, _ in
@@ -472,6 +508,17 @@ private struct HomeTabView: View {
             .sheet(isPresented: $showMotivationSettings) {
                 ReadingMotivationSettingsView()
             }
+            .sheet(isPresented: $showConnectServer) {
+                NavigationStack {
+                    StorytellerServerSettingsView()
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Done") { showConnectServer = false }
+                            }
+                        }
+                }
+                .punkRallyMiniPlayerInset()
+            }
         }
         .punkRallySheets(
             showSettings: $showSettings,
@@ -479,9 +526,64 @@ private struct HomeTabView: View {
         )
     }
 
+    private func refreshStorytellerSourceStatus() async {
+        let sources = await BookServiceActor.shared.bookSources
+        hasStorytellerSource = sources.contains(where: { $0.kind == .storyteller })
+    }
+
+    @MainActor
+    private func refreshHome() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        await refreshStorytellerSourceStatus()
+        await mediaViewModel?.refreshMetadata(source: "HomePullToRefresh")
+        async let statsSync: Void = StatsSyncCoordinator.shared.syncNow(reason: "homeRefresh")
+        async let ytSync: Void = YouTubePlayheadSyncCoordinator.shared.syncNow(reason: "homeRefresh")
+        async let podSync: Void = PodcastSyncCoordinator.shared.syncNow(reason: "homeRefresh")
+        _ = await (statsSync, ytSync, podSync)
+        queueTick &+= 1
+        statsTick &+= 1
+        await publishContinueWidget()
+    }
+
+    private var connectServerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "server.rack")
+                    .foregroundStyle(PunkRallyTheme.Accent.primary)
+                Text("Connect your Storyteller server")
+                    .font(.headline)
+                    .foregroundStyle(chrome.text)
+            }
+            Text("Sign in to sync your books, audiobooks, readalouds, and reading progress.")
+                .font(.subheadline)
+                .foregroundStyle(chrome.textMuted)
+            Button {
+                showConnectServer = true
+            } label: {
+                Text("Connect Storyteller")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(PunkRallyTheme.Accent.primary)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(PunkRallyTheme.Metric.cardPadding)
+        .background(chrome.surface)
+        .clipShape(RoundedRectangle(cornerRadius: PunkRallyTheme.Metric.buttonCornerRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: PunkRallyTheme.Metric.buttonCornerRadius)
+                .stroke(chrome.border, lineWidth: 1)
+        )
+    }
+
     private var greetingHeader: some View {
         HStack {
-            Text("Good morning")
+            Text(greetingText)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(chrome.text)
             Spacer()
@@ -489,64 +591,121 @@ private struct HomeTabView: View {
                 if case .offline = syncState {
                     showOfflineSheet = true
                 } else {
-                    showSettings = true
+                    Task { await refreshHome() }
                 }
             } label: {
                 SyncChipView(state: syncState, scheme: colorScheme)
             }
             .buttonStyle(.plain)
+            .disabled(isRefreshing)
+            .accessibilityHint(
+                syncState.isOffline ? "Shows offline status" : "Refreshes library and sync"
+            )
         }
     }
 
+    @ViewBuilder
     private var continueHero: some View {
-        let item = mixedQueue.continueItem
-        return Button {
-            Task { await openMixedItem(item) }
-        } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    HomeMixedCoverView(item: item, width: 72, height: 108, chrome: chrome)
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Text("Continue")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(PunkRallyTheme.Accent.primary)
-                            if let item {
+        if let item = mixedQueue.continueItem {
+            Button {
+                Task { await openMixedItem(item) }
+            } label: {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        HomeMixedCoverView(item: item, width: 72, height: 108, chrome: chrome)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text("Continue")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(PunkRallyTheme.Accent.primary)
                                 KindBadgeView(kind: item.badge, scheme: colorScheme)
                             }
+                            Text(item.title)
+                                .font(.headline)
+                                .foregroundStyle(chrome.text)
+                                .lineLimit(2)
+                            if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                Text(subtitle)
+                                    .font(.subheadline)
+                                    .foregroundStyle(chrome.textMuted)
+                                    .lineLimit(1)
+                            }
+                            if let label = item.finishabilityLabel {
+                                Text(label)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(PunkRallyTheme.Accent.primary)
+                            }
+                            if let projection = motivation.finishProjection(
+                                for: item,
+                                playbackRate: playbackRate(for: item),
+                                liveSnapshot: liveAudioSnapshot,
+                                liveSnapshotObservedAt: liveAudioSnapshotObservedAt
+                            ) {
+                                let tonight = ReadingMotivationFinishCopy.isTonight(projection)
+                                Text(ReadingMotivationFinishCopy.label(projection))
+                                    .font(tonight ? .caption.weight(.semibold) : .caption)
+                                    .foregroundStyle(
+                                        tonight ? PunkRallyTheme.Accent.primary : chrome.textMuted
+                                    )
+                                    .lineLimit(2)
+                            }
                         }
-                        Text(item?.title ?? "Nothing in progress")
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(PunkRallyTheme.Metric.cardPadding)
+                .background(chrome.surface)
+                .clipShape(RoundedRectangle(cornerRadius: PunkRallyTheme.Metric.buttonCornerRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: PunkRallyTheme.Metric.buttonCornerRadius)
+                        .stroke(chrome.border, lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    HomeMixedCoverView(item: nil, width: 72, height: 108, chrome: chrome)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Continue")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(PunkRallyTheme.Accent.primary)
+                        Text("Nothing in progress")
                             .font(.headline)
                             .foregroundStyle(chrome.text)
+                        Text("Pick a book from Library or an episode from Podcasts to start.")
+                            .font(.subheadline)
+                            .foregroundStyle(chrome.textMuted)
                             .lineLimit(2)
-                        Text(
-                            item?.subtitle
-                                ?? "Browse Library or Podcasts to pick up where you left off."
-                        )
-                        .font(.subheadline)
-                        .foregroundStyle(chrome.textMuted)
-                        .lineLimit(1)
-                        if let item, let label = item.finishabilityLabel {
-                            Text(label)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(PunkRallyTheme.Accent.primary)
-                        }
-                        if let item, let projection = motivation.finishProjection(
-                            for: item,
-                            playbackRate: playbackRate(for: item),
-                            liveSnapshot: liveAudioSnapshot,
-                            liveSnapshotObservedAt: liveAudioSnapshotObservedAt
-                        ) {
-                            let tonight = ReadingMotivationFinishCopy.isTonight(projection)
-                            Text(ReadingMotivationFinishCopy.label(projection))
-                                .font(tonight ? .caption.weight(.semibold) : .caption)
-                                .foregroundStyle(
-                                    tonight ? PunkRallyTheme.Accent.primary : chrome.textMuted
-                                )
-                                .lineLimit(2)
-                        }
                     }
                     Spacer(minLength: 0)
+                }
+                HStack(spacing: 10) {
+                    Button {
+                        NotificationCenter.default.post(name: .silveranShowLibrary, object: nil)
+                    } label: {
+                        Label("Browse Library", systemImage: "books.vertical")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(PunkRallyTheme.Accent.primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        NotificationCenter.default.post(name: .punkRallyShowPodcasts, object: nil)
+                    } label: {
+                        Label("Podcasts", systemImage: "mic")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(chrome.text)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(chrome.surface2)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(PunkRallyTheme.Metric.cardPadding)
@@ -557,8 +716,6 @@ private struct HomeTabView: View {
                     .stroke(chrome.border, lineWidth: 1)
             )
         }
-        .buttonStyle(.plain)
-        .disabled(item == nil)
     }
 
     private var upNextRow: some View {
@@ -612,6 +769,12 @@ private struct HomeTabView: View {
         let _ = tracker.revision
         let _ = motivation.revision
         let pins = motivation.settings.pinnedStats
+        let accessibilitySummary: String = {
+            if pins.isEmpty {
+                return "No stats pinned. Open Stats."
+            }
+            return pins.map { "\($0.label) \(motivation.value(for: $0))" }.joined(separator: ", ")
+        }()
         return Button {
             NotificationCenter.default.post(name: .punkRallyShowStats, object: nil)
         } label: {
@@ -629,7 +792,9 @@ private struct HomeTabView: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Open Stats")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary)
+        .accessibilityHint("Opens Stats")
     }
 
     private func statCell(_ value: String, _ label: String) -> some View {
@@ -637,6 +802,7 @@ private struct HomeTabView: View {
             Text(value)
                 .font(.headline)
                 .foregroundStyle(chrome.text)
+                .monospacedDigit()
             Text(label)
                 .font(.caption)
                 .foregroundStyle(chrome.textMuted)
@@ -928,6 +1094,11 @@ private struct ShelfTabView: View {
 public struct SyncChipView: View {
     public enum SyncState {
         case synced, syncing, offline(count: Int)
+
+        public var isOffline: Bool {
+            if case .offline = self { return true }
+            return false
+        }
     }
 
     let state: SyncState
