@@ -20,6 +20,7 @@ struct StatsView: View {
     @State private var motivation = ReadingMotivationStore.shared
     @State private var weekOffset = 0
     @State private var tick = 0
+    @State private var showMotivationSettings = false
 
     private var chrome: PunkRallyTheme.Chrome {
         PunkRallyTheme.Chrome(scheme: colorScheme)
@@ -48,6 +49,19 @@ struct StatsView: View {
             }
             .background(chrome.bg)
             .navigationTitle("Stats")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showMotivationSettings = true
+                    } label: {
+                        Label("Reading motivation", systemImage: "slider.horizontal.3")
+                    }
+                    .accessibilityLabel("Customize goals and pinned stats")
+                }
+            }
+            .sheet(isPresented: $showMotivationSettings) {
+                ReadingMotivationSettingsView()
+            }
         }
         .task {
             tracker.pruneOldSessions()
@@ -103,6 +117,7 @@ struct StatsView: View {
         tint: Color
     ) -> some View {
         let target = Double(goalMinutes) * 60
+        let completedMinutes = Int(seconds / 60)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title)
@@ -116,16 +131,27 @@ struct StatsView: View {
                 .tint(tint)
         }
         .font(.subheadline)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title) goal")
+        .accessibilityValue("\(completedMinutes) of \(goalMinutes) minutes")
     }
 
     private var pinnedStatsCard: some View {
         let _ = motivation.revision
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Pinned stats")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(chrome.text)
+            HStack {
+                Text("Pinned stats")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(chrome.text)
+                Spacer()
+                Button("Edit") {
+                    showMotivationSettings = true
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(PunkRallyTheme.Accent.primary)
+            }
             if motivation.settings.pinnedStats.isEmpty {
-                Text("No stats pinned. Choose up to three in Home settings → Reading motivation.")
+                Text("No stats pinned. Tap Edit to choose up to three for Home and Stats.")
                     .font(.caption)
                     .foregroundStyle(chrome.textMuted)
             } else {
@@ -140,6 +166,7 @@ struct StatsView: View {
                             .monospacedDigit()
                     }
                     .font(.subheadline)
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -195,18 +222,24 @@ struct StatsView: View {
 
     private var streakAndFinishedRow: some View {
         let snapshot = tracker.snapshot
+        let longestStreak = motivation.streaks.longest
         return HStack(spacing: 12) {
             statTile(
                 value: "\(snapshot.streakDays)",
                 label: "Day streak",
+                subtitle: longestStreak > 0 ? "Best \(longestStreak)d" : nil,
                 symbol: "flame.fill",
-                tint: PunkRallyTheme.Accent.primary
+                tint: PunkRallyTheme.Accent.primary,
+                accessibilityDescription: longestStreak > 0
+                    ? "Day streak, \(snapshot.streakDays) days, best \(longestStreak) days"
+                    : "Day streak, \(snapshot.streakDays) days"
             )
             statTile(
                 value: "\(snapshot.finishedBooks30d)",
                 label: "Finished · 30d",
                 symbol: "checkmark.seal.fill",
-                tint: PunkRallyTheme.Accent.success
+                tint: PunkRallyTheme.Accent.success,
+                accessibilityDescription: "Finished in last 30 days, \(snapshot.finishedBooks30d)"
             )
             statTile(
                 value: snapshot.averageSessionSeconds == 0
@@ -214,47 +247,43 @@ struct StatsView: View {
                     : snapshot.averageSessionSeconds.minutesShort,
                 label: "Avg session",
                 symbol: "timer",
-                tint: PunkRallyTheme.Accent.gold
+                tint: PunkRallyTheme.Accent.gold,
+                accessibilityDescription: snapshot.averageSessionSeconds == 0
+                    ? "Average session, none yet"
+                    : "Average session, \(snapshot.averageSessionSeconds.spokenDuration)"
             )
         }
     }
 
-    private var statPods: [StatPod] {
-        let s = tracker.snapshot
-        return [
-            StatPod(value: "\(s.streakDays)", label: "Day streak",
-                    symbol: "flame.fill", tint: PunkRallyTheme.Accent.primary),
-            StatPod(value: "\(s.finishedBooks30d)", label: "Finished · 30d",
-                    symbol: "checkmark.seal.fill", tint: PunkRallyTheme.Accent.success),
-            StatPod(value: s.averageSessionSeconds == 0
-                    ? "–" : s.averageSessionSeconds.minutesShort,
-                    label: "Avg session", symbol: "timer", tint: PunkRallyTheme.Accent.gold),
-        ]
-    }
-
-    private struct StatPod: Identifiable {
-        let value: String
-        let label: String
-        let symbol: String
-        let tint: Color
-        var id: String { label }
-    }
-
-    private func statTile(value: String, label: String, symbol: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func statTile(
+        value: String,
+        label: String,
+        subtitle: String? = nil,
+        symbol: String,
+        tint: Color,
+        accessibilityDescription: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             Image(systemName: symbol)
                 .font(.body)
                 .foregroundStyle(tint)
             Text(value)
                 .font(.title2.weight(.bold))
                 .foregroundStyle(chrome.text)
+                .monospacedDigit()
             Text(label)
                 .font(.caption)
                 .foregroundStyle(chrome.textMuted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(chrome.textFaint)
+                    .lineLimit(1)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(PunkRallyTheme.Metric.cardPadding)
         .background(chrome.surface)
         .clipShape(RoundedRectangle(cornerRadius: PunkRallyTheme.Metric.buttonCornerRadius))
@@ -262,6 +291,8 @@ struct StatsView: View {
             RoundedRectangle(cornerRadius: PunkRallyTheme.Metric.buttonCornerRadius)
                 .stroke(chrome.border, lineWidth: 1)
         )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityDescription)
     }
 
     // MARK: - 7-day chart
@@ -456,14 +487,29 @@ extension TimeInterval {
         return "\(minutes)m"
     }
 
-    /// "42m" / "1h" short form
+    /// "42m" / "1h 15m" / "1h" short form
     var minutesShort: String {
         let total = Int(self)
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         if hours > 0 {
-            return minutes > 0 ? "\(hours)h" : "\(hours)h"
+            return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h"
         }
         return "\(minutes)m"
+    }
+
+    /// Spoken form for VoiceOver (e.g. "1 hour 15 minutes")
+    var spokenDuration: String {
+        let total = max(0, Int(self))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        var parts: [String] = []
+        if hours > 0 {
+            parts.append(hours == 1 ? "1 hour" : "\(hours) hours")
+        }
+        if minutes > 0 || parts.isEmpty {
+            parts.append(minutes == 1 ? "1 minute" : "\(minutes) minutes")
+        }
+        return parts.joined(separator: " ")
     }
 }

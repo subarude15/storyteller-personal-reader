@@ -858,6 +858,7 @@ struct CollectionNavIdentifier: Hashable {
 
 struct BooksContentView: View {
     let searchText: String
+    var navigationTitle: String = "Books"
 
     var body: some View {
         MediaGridView(
@@ -877,13 +878,14 @@ struct BooksContentView: View {
             initialNarrationFilterOption: .both,
             showAddBookButton: true,
         )
-        .navigationTitle("Books")
+        .navigationTitle(navigationTitle)
         .navigationBarTitleDisplayMode(.inline)
     }
 }
 
 struct DownloadedContentView: View {
     let searchText: String
+    var navigationTitle: String = "Downloaded"
 
     var body: some View {
         MediaGridView(
@@ -903,7 +905,7 @@ struct DownloadedContentView: View {
             initialNarrationFilterOption: .both,
             initialLocationFilter: .downloaded,
         )
-        .navigationTitle("Downloaded")
+        .navigationTitle(navigationTitle)
         .navigationBarTitleDisplayMode(.inline)
     }
 }
