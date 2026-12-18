@@ -17,7 +17,22 @@ public final class ManualSearchSettingsStore {
 
     public init(journal: SettingsSyncJournal = .live()) {
         if let document = journal.load() {
-            snapshot = SettingsSyncApply.manualSearch(document: document)
+            let applied = SettingsSyncApply.manualSearch(document: document)
+            snapshot = applied
+            if let rawProviders = document.integrations.manualSearch.providers?.value,
+                rawProviders.contains(where: ManualSearchCatalog.isDeprecatedProvider)
+            {
+                let reindexed = ManualSearchCatalog.reindex(applied.providers)
+                snapshot = ManualSearchSettingsSnapshot(
+                    providers: reindexed,
+                    openInAppBrowser: applied.openInAppBrowser,
+                )
+                _ = try? journal.recordManualSearchChange(
+                    providers: reindexed,
+                    openInAppBrowser: applied.openInAppBrowser,
+                    at: Date(),
+                )
+            }
         } else {
             snapshot = ManualSearchSettingsSnapshot()
         }

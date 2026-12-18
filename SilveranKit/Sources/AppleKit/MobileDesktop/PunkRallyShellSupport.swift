@@ -726,13 +726,13 @@ public struct PunkRallyLibraryView: View {
 
     private enum LibrarySegment: String, CaseIterable, Identifiable {
         case library = "Library"
-        case ideas = "Ideas"
+        case discover = "Discover"
         var id: String { rawValue }
     }
 
     @State private var segment: LibrarySegment = .library
     @State private var searchText = ""
-    @State private var ideasSearchText = ""
+    @State private var discoverSearchText = ""
     @State private var showSettings = false
     @State private var showOfflineSheet = false
     @State private var navigationPath = NavigationPath()
@@ -741,12 +741,12 @@ public struct PunkRallyLibraryView: View {
 
     private var searchBinding: Binding<String> {
         Binding(
-            get: { segment == .library ? searchText : ideasSearchText },
+            get: { segment == .library ? searchText : discoverSearchText },
             set: { newValue in
                 if segment == .library {
                     searchText = newValue
                 } else {
-                    ideasSearchText = newValue
+                    discoverSearchText = newValue
                 }
             }
         )
@@ -771,8 +771,8 @@ public struct PunkRallyLibraryView: View {
                     case .library:
                         BooksContentView(searchText: searchText)
                             .environment(\.mediaGridTapOpensPlayer, true)
-                    case .ideas:
-                        IdeasRootView(searchText: ideasSearchText)
+                    case .discover:
+                        IdeasRootView(searchText: discoverSearchText)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -786,7 +786,7 @@ public struct PunkRallyLibraryView: View {
             .searchable(
                 text: searchBinding,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: segment == .library ? "Search" : "Search Open Library"
+                prompt: segment == .library ? "Search Library" : "Search books or authors"
             )
             .onChange(of: segment) { _, _ in
                 navigationPath = NavigationPath()

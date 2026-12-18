@@ -36,7 +36,7 @@ public struct RaveBSDEndpointSelection: Equatable, Sendable {
 }
 
 public enum RaveBSDEndpointRouting {
-    public static let probeTimeout: TimeInterval = 2
+    public static let probeTimeout: TimeInterval = 4
 
     public static func effectiveLocalURL(stored: String) -> String? {
         let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -117,6 +117,10 @@ public enum RaveBSDEndpointRouting {
         transport: any RaveBSDTransport = LiveRaveBSDTransport(),
     ) async -> RaveBSDEndpointSelection? {
         let local = effectiveLocalURL(stored: localURL)
+        let remote = effectiveRemoteURL(stored: remoteURL)
+        if let local, remote == nil {
+            return RaveBSDEndpointSelection(baseURL: local, route: .local)
+        }
         var localOK = false
         if let local {
             localOK = await probeReachability(baseURL: local, transport: transport)

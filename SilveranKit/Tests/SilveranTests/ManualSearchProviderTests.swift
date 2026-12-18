@@ -219,4 +219,43 @@ struct ManualSearchProviderTests {
         let applied = SettingsSyncApply.manualSearch(document: document)
         #expect(applied.providers.map(\.id) == ManualSearchCatalog.builtIn.map(\.id))
     }
+
+    @Test func deprecatedProvidersArePrunedOnResolve() {
+        let deprecated: [ManualSearchProvider] = [
+            ManualSearchProvider(
+                id: "custom-rave",
+                name: "RaveBookSearch",
+                searchURLTemplate: "https://rave.punkandrally.com/?q={query}",
+                supportedMediaTypes: [.ebook],
+                symbolName: "magnifyingglass",
+                sortOrder: 10,
+                isBuiltIn: false,
+            ),
+            ManualSearchProvider(
+                id: "custom-rave-audio",
+                name: "RaveBookSearch Audio",
+                searchURLTemplate: "http://192.168.1.2:8686/?q={query}",
+                supportedMediaTypes: [.audiobook],
+                symbolName: "headphones",
+                sortOrder: 11,
+                isBuiltIn: false,
+            ),
+            ManualSearchProvider(
+                id: "custom-annas-archive",
+                name: "Anna's Archive",
+                searchURLTemplate: "https://annas-archive.org/search?q={query}",
+                supportedMediaTypes: [.ebook],
+                symbolName: "globe",
+                sortOrder: 12,
+                isBuiltIn: false,
+            ),
+        ]
+        let resolved = ManualSearchCatalog.resolve(
+            synced: ManualSearchCatalog.builtIn + deprecated + [customProvider]
+        )
+        #expect(!resolved.contains { $0.id == "custom-rave" })
+        #expect(!resolved.contains { $0.id == "custom-rave-audio" })
+        #expect(!resolved.contains { $0.id == "custom-annas-archive" })
+        #expect(resolved.contains { $0.id == customProvider.id })
+    }
 }
