@@ -38,11 +38,11 @@ jobs:
         run: node scripts/reader-gestures-selfcheck.mjs
 
   macos:
-    # macos-15's arm64 pool cancels jobs that wait ~15 minutes. macos-26 is the
-    # current Apple Silicon image and still ships /Applications/Xcode_26.3.app.
+    # Both macos-15 and macos-26 arm64 pools cancel jobs after ~15m in queue.
+    # macos-15-intel acquires runners reliably and ships /Applications/Xcode_26.3.app.
     # One job so a run asks for one macOS runner instead of three.
     name: Swift Tests, Simulator Build, Sideload IPA
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -57,20 +57,41 @@ jobs:
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           # shortcut: key ignores source edits; SwiftPM still rebuilds those. Bump the prefix if the Xcode pin changes.
-          key: macos-26-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
-          restore-keys: macos-26-spm-
+          key: macos-15-intel-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: macos-15-intel-spm-
 
       - name: Run Swift package tests
         id: tests
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: ./scripts/test
 
       - name: Install tools
-        run: brew install xcbeautify xcodegen imagemagick
+        run: |
+          set -euo pipefail
+          TOOLS="$PWD/.build-ci-tools"
+          mkdir -p "$TOOLS/bin"
+          curl -fsSL -o "$TOOLS/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip"
+          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $TOOLS/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q -o "$TOOLS/xcodegen.zip" -d "$TOOLS"
+          echo "$TOOLS/xcodegen/bin" >> "$GITHUB_PATH"
+          if ! command -v xcbeautify >/dev/null 2>&1; then
+            brew install xcbeautify || {
+              printf '#!/bin/sh\nexec cat\n' > "$TOOLS/bin/xcbeautify"
+              chmod +x "$TOOLS/bin/xcbeautify"
+              echo "$TOOLS/bin" >> "$GITHUB_PATH"
+            }
+          fi
 
-      - name: Generate app icons
-        run: ./scripts/genicons
+      - name: Generate or verify app icons
+        run: |
+          if command -v magick >/dev/null 2>&1; then
+            ./scripts/genicons
+          else
+            echo "ImageMagick not installed on Intel runner; using tracked iOS icons."
+            test -f XCodeApps/Assets.xcassets/AppIcon.appiconset/icon_1024x1024.png
+          fi
 
       - name: Stamp build identity + generate Xcode project
         run: |
