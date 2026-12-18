@@ -374,8 +374,20 @@ public struct RaveBSDClient: Sendable {
 
 public enum RaveBSDURL {
     public static let defaultLocal = "http://192.168.1.2:8686"
+    public static let legacyLocal = "http://192.168.1.2:3010"
     public static let defaultRemote = ""
     public static let legacyRemote = "https://rave.punkandrally.com"
+
+    /// Migrates the historical port-3010 LAN URL to RaveBSD's port-8686 default
+    /// while preserving any other custom local URL.
+    public static func sanitizeLocal(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if normalizeBase(trimmed)?.absoluteString.lowercased() == legacyLocal {
+            return defaultLocal
+        }
+        return trimmed
+    }
 
     /// Clears the deprecated default remote domain while preserving any custom remote URL.
     public static func sanitizeRemote(_ raw: String) -> String {

@@ -555,6 +555,12 @@ struct RaveBSDSettingsDefaultsTests {
         #expect(config.raveBSDRemoteURL == "")
     }
 
+    @Test func legacyLocalPort3010MigratesTo8686OnDecode() throws {
+        let json = #"{"bookSearchLANBaseURL":"http://192.168.1.2:3010/"}"#.data(using: .utf8)!
+        let config = try JSONDecoder().decode(SilveranGlobalConfig.self, from: json)
+        #expect(config.bookSearchLANBaseURL == RaveBSDURL.defaultLocal)
+    }
+
     @Test func savedDisabledIsPreservedOnDecode() throws {
         let json = #"{"bookSearchLANEnabled":false}"#.data(using: .utf8)!
         let config = try JSONDecoder().decode(SilveranGlobalConfig.self, from: json)

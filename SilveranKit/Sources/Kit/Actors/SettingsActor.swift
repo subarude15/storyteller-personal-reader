@@ -78,7 +78,7 @@ public struct SilveranGlobalConfig: Codable, Equatable, Sendable {
             bookSearchLANEnabled = true
         }
         if let lan = try? container.decodeIfPresent(String.self, forKey: .bookSearchLANBaseURL) {
-            bookSearchLANBaseURL = lan
+            bookSearchLANBaseURL = RaveBSDURL.sanitizeLocal(lan)
         } else {
             bookSearchLANBaseURL = RaveBSDURL.defaultLocal
         }
