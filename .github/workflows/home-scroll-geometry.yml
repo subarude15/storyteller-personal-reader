@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: home-scroll-native-${{ github.ref }}
@@ -14,7 +15,7 @@ concurrency:
 
 jobs:
   geometry:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 75
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -22,6 +23,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Cache SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: macos-26-geometry-${{ hashFiles('tools/native-scroll/**', 'Package.swift', 'Package.resolved') }}
+          restore-keys: macos-26-geometry-
       - name: Select Xcode with Swift 6.2 support
         run: |
           set -euo pipefail

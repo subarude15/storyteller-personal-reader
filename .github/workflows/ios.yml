@@ -18,22 +18,6 @@ env:
   SILVERAN_IOS_DESTINATION: "generic/platform=iOS Simulator"
 
 jobs:
-  test:
-    name: Swift Tests
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app || sudo xcode-select -s /Applications/Xcode_26.app || sudo xcode-select -s /Applications/Xcode.app || true
-
-      - name: Run Swift package tests
-        timeout-minutes: 15
-        run: ./scripts/test
-
   reader-js-selfchecks:
     name: Reader JS Self-checks
     runs-on: ubuntu-latest
@@ -53,16 +37,34 @@ jobs:
       - name: Immersive reader gestures
         run: node scripts/reader-gestures-selfcheck.mjs
 
-  build:
-    name: iOS Simulator Build
-    runs-on: macos-15
+  macos:
+    # macos-15's arm64 pool cancels jobs that wait ~15 minutes. macos-26 is the
+    # current Apple Silicon image and still ships /Applications/Xcode_26.3.app.
+    # One job so a run asks for one macOS runner instead of three.
+    name: Swift Tests, Simulator Build, Sideload IPA
+    runs-on: macos-26
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
 
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app || sudo xcode-select -s /Applications/Xcode_26.app || sudo xcode-select -s /Applications/Xcode.app || true
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app || sudo xcode-select -s /Applications/Xcode_26.app || sudo xcode-select -s /Applications/Xcode.app
+
+      - name: Cache SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          # shortcut: key ignores source edits; SwiftPM still rebuilds those. Bump the prefix if the Xcode pin changes.
+          key: macos-26-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: macos-26-spm-
+
+      - name: Run Swift package tests
+        id: tests
+        continue-on-error: true
+        timeout-minutes: 30
+        run: ./scripts/test
 
       - name: Install tools
         run: brew install xcbeautify xcodegen imagemagick
@@ -77,30 +79,9 @@ jobs:
           ./scripts/genxproj
 
       - name: Build iOS target
+        id: simulator
+        continue-on-error: true
         run: ./scripts/iosbuild
-
-  ipa:
-    name: Sideload Device IPA
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app || sudo xcode-select -s /Applications/Xcode_26.app || sudo xcode-select -s /Applications/Xcode.app || true
-
-      - name: Install tools
-        run: brew install xcbeautify xcodegen imagemagick
-
-      - name: Generate app icons
-        run: ./scripts/genicons
-
-      - name: Stamp build identity + generate Xcode project
-        run: |
-          chmod +x scripts/stamp-build scripts/genxproj
-          ./scripts/stamp-build
-          ./scripts/genxproj
 
       - name: Build and package unsigned device IPA
         run: ./scripts/package-ipa "Silveran Reader Sideload (iOS)" Release .buildIosDevice punkrally-sideload-unsigned.ipa
@@ -112,3 +93,9 @@ jobs:
           path: .buildIosDevice/punkrally-sideload-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
+
+      - name: Require Swift tests and simulator build
+        if: always() && (steps.tests.outcome == 'failure' || steps.simulator.outcome == 'failure')
+        run: |
+          echo "::error::Swift tests ${{ steps.tests.outcome }}; simulator build ${{ steps.simulator.outcome }}"
+          exit 1

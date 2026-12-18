@@ -496,6 +496,7 @@ class WorkflowTests(unittest.TestCase):
         dump = yaml.safe_dump(job)
         self.assertNotIn("secrets.", dump)
         self.assertNotIn("environment", job)
+        self.assertEqual(job["concurrency"], {"group": "ios-testflight-validate-${{ github.ref }}", "cancel-in-progress": True})
         self.assertNotIn("--asc", dump)
         self.assertNotIn("APPLE_TEAM_ID", dump)
         self.assertNotIn("vars.", dump)
@@ -549,7 +550,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertGreaterEqual(int(self.wf["env"]["XCODE_VERSION"].split(".")[0]), 26)
         self.assertEqual(self.wf["env"]["XCODE_VERSION"], "26.3")
         for name in ("unsigned-archive", "signed"):
-            self.assertEqual(self.jobs[name]["runs-on"], "macos-15-intel", name)
+            self.assertEqual(self.jobs[name]["runs-on"], "macos-26", name)
         for path in SCRIPTS + [ROOT / "scripts" / "testflight" / "tf.py"]:
             text = path.read_text(encoding="utf-8")
             for bad in ("-allowProvisioningUpdates", "set -x", "package-ipa", "printenv", "upload-artifact",
