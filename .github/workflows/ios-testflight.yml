@@ -61,8 +61,8 @@ jobs:
     name: Unsigned archive (validation)
     needs: checks
     if: inputs.mode == 'validate'
-    # Same image as ios.yml. macos-15-intel was the ARM-queue workaround and is the aging pool.
-    runs-on: macos-26
+    # Both macos-15 and macos-26 arm64 pools cancel jobs after ~15m in queue; macos-15-intel acquires runners reliably.
+    runs-on: macos-15-intel
     timeout-minutes: 90
     concurrency:
       group: ios-testflight-validate-${{ github.ref }}
@@ -108,7 +108,7 @@ jobs:
     name: Signed archive / TestFlight upload
     needs: checks
     if: inputs.mode == 'signed-archive' || inputs.mode == 'upload'
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 150
     environment: testflight
     concurrency:

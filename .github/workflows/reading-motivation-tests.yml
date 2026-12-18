@@ -48,8 +48,8 @@ permissions:
 jobs:
   swift-tests:
     name: SilveranKit regression tests
-    runs-on: macos-26
-    timeout-minutes: 45
+    runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,11 +62,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/org.swift.swiftpm
-          key: macos-26-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
-          restore-keys: macos-26-spm-
+          key: macos-15-intel-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: macos-15-intel-spm-
 
       - name: Run Swift package tests
-        timeout-minutes: 30
+        timeout-minutes: 45
         shell: bash
         run: |
           set -euo pipefail

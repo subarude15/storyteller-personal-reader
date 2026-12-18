@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   geometry:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 75
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -27,8 +27,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/org.swift.swiftpm
-          key: macos-26-geometry-${{ hashFiles('tools/native-scroll/**', 'Package.swift', 'Package.resolved') }}
-          restore-keys: macos-26-geometry-
+          key: macos-15-intel-geometry-${{ hashFiles('tools/native-scroll/**', 'Package.swift', 'Package.resolved') }}
+          restore-keys: macos-15-intel-geometry-
       - name: Select Xcode with Swift 6.2 support
         run: |
           set -euo pipefail
