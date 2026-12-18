@@ -1,0 +1,210 @@
+# ink+amp iOS on Codemagic mac_mini_m2 (250 free M2 minutes/month).
+# GitHub Actions workflows are unchanged. This file is an alternate runner for
+# the AltStore IPA and the private TestFlight upload.
+#
+# Xcode project is generated at build time (nothing is checked in):
+#   AltStore:  scripts/genxproj -> Silveran.xcodeproj
+#              scheme "Silveran Reader Sideload (iOS)"
+#              bundle id com.punkrally.reader (Configs/Common.xcconfig)
+#   TestFlight: XCodeApps/TestFlight/project.yml -> SilveranTestFlight.xcodeproj
+#              scheme "ink+amp TestFlight (iOS)"
+#              bundle ids com.punkrally.reader.ZN8HWD257P, .widgets, .share
+#              team ZN8HWD257P, app group group.com.punkrally.reader.ZN8HWD257P
+#
+# Swift package tests stay on GitHub Actions (./scripts/test). They are not
+# repeated here; a second macOS compile would spend the free minutes twice.
+
+workflows:
+  ink-amp-altstore-sideload:
+    name: ink+amp AltStore sideload
+    # Manual only. Omitting `triggering` is what Codemagic uses for that.
+    # A push trigger on punk-rally-ios would rebuild on every commit and burn
+    # the free M2 minutes; start this from the Codemagic UI when an IPA is needed.
+    # Select branch punk-rally-ios (or a branch that contains this file).
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: "26.3"
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+    cache:
+      cache_paths:
+        # Global SwiftPM cache (package-ipa resolves into .buildIosDevice).
+        - ~/Library/Caches/org.swift.swiftpm
+        # Resolved checkouts. The full DerivedData tree is not cached: Codemagic
+        # documents that it does not speed iOS builds, and it blows the 3GB
+        # personal cache cap. CompilationCache is the DerivedData slice Xcode 26
+        # reuses; package-ipa does not pass COMPILATION_CACHE_ENABLE_CACHING,
+        # so this path stays empty until that script grows the flag.
+        - $CM_BUILD_DIR/.buildIosDevice/SourcePackages
+        - ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+    scripts:
+      - name: Xcode 26.3 and submodules
+        script: |
+          set -euo pipefail
+          ACTUAL="$(xcodebuild -version | awk '/^Xcode /{print $2}')"
+          echo "Xcode ${ACTUAL}"
+          case "$ACTUAL" in
+            26.3|26.3.*) ;;
+            *) echo "Expected Xcode 26.3 (environment.xcode), got ${ACTUAL}"; exit 1 ;;
+          esac
+          git submodule update --init --recursive
+      - name: Tools and app icons
+        script: |
+          set -euo pipefail
+          brew install xcbeautify xcodegen imagemagick
+          ./scripts/genicons
+      - name: Stamp, generate project, package unsigned IPA
+        script: |
+          set -euo pipefail
+          # package-ipa prefers GITHUB_RUN_NUMBER so the widget bundle version
+          # changes every build. Codemagic's BUILD_NUMBER is the same kind of counter.
+          export GITHUB_RUN_NUMBER="${BUILD_NUMBER:?}"
+          chmod +x scripts/stamp-build scripts/genxproj scripts/package-ipa
+          ./scripts/stamp-build
+          ./scripts/genxproj
+          ./scripts/package-ipa "Silveran Reader Sideload (iOS)" Release .buildIosDevice punkrally-sideload-unsigned.ipa
+    artifacts:
+      # Same file the GitHub artifact punkrally-sideload-unsigned-ipa wraps.
+      - .buildIosDevice/punkrally-sideload-unsigned.ipa
+
+  ink-amp-testflight:
+    name: ink+amp TestFlight
+    # Automatic on tags testflight/<name> (same convention as ios-testflight.yml)
+    # plus Start build in the UI. Push and pull requests do not start it.
+    # A manual start must be from refs/heads/punk-rally-ios; other branches fail
+    # the trusted-ref gate before brew or xcodebuild.
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    integrations:
+      # Team integrations > Developer Portal > the API key's name, exactly.
+      app_store_connect: ink-amp
+    environment:
+      xcode: "26.3"
+      groups:
+        # Must contain APP_STORE_APPLE_ID (numeric Apple ID of the
+        # com.punkrally.reader.ZN8HWD257P app record). Optional
+        # TESTFLIGHT_APP_GROUP_ID overrides the group below.
+        - ink-amp-testflight
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+      ios_signing:
+        distribution_type: app_store
+        # Also fetches profiles whose bundle id extends this one
+        # (.widgets and .share). Upload those two App Store profiles too.
+        bundle_identifier: com.punkrally.reader.ZN8HWD257P
+    cache:
+      cache_paths:
+        - ~/Library/Caches/org.swift.swiftpm
+        - $CM_BUILD_DIR/.build-testflight/DerivedData/SourcePackages
+        - ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: "testflight/*"
+          include: true
+      cancel_previous_builds: false
+    inputs:
+      marketing_version:
+        description: CFBundleShortVersionString
+        default: "0.1"
+    scripts:
+      - name: Trusted ref, versions, TestFlight build number
+        script: |
+          set -euo pipefail
+          ACTUAL="$(xcodebuild -version | awk '/^Xcode /{print $2}')"
+          echo "Xcode ${ACTUAL}"
+          case "$ACTUAL" in
+            26.3|26.3.*) ;;
+            *) echo "Expected Xcode 26.3 (environment.xcode), got ${ACTUAL}"; exit 1 ;;
+          esac
+          MARKETING_VERSION="${{ inputs.marketing_version }}"
+          APP_GROUP_ID="${TESTFLIGHT_APP_GROUP_ID:-group.com.punkrally.reader.ZN8HWD257P}"
+          if [[ -n "${CM_TAG:-}" ]]; then
+            REF="refs/tags/${CM_TAG}"
+          else
+            REF="refs/heads/${CM_BRANCH:-}"
+          fi
+          python3 scripts/testflight/tf.py check-inputs --signed --mode upload \
+            --ref "$REF" --team ZN8HWD257P \
+            --marketing "$MARKETING_VERSION" --group "$APP_GROUP_ID"
+          if [[ -z "${APP_STORE_APPLE_ID:-}" ]]; then
+            echo "Set APP_STORE_APPLE_ID on Codemagic group ink-amp-testflight (App Store Connect > the app > App Information > Apple ID)."
+            exit 1
+          fi
+          # shortcut: attempt is always 1, so a retry of the same Codemagic BUILD_NUMBER can collide; start a new build instead of retrying.
+          LATEST="$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" --platform IOS --all-versions --no-color)"
+          TF_BUILD_NUMBER="$(python3 -c '
+          import sys
+          sys.path.insert(0, "scripts/testflight")
+          from tf import next_build_number, parse_build
+          raw = [line.strip() for line in sys.argv[1].splitlines() if line.strip()]
+          latest = raw[-1] if raw else "0"
+          if latest not in ("", "0") and parse_build(latest) is None:
+              raise SystemExit("unexpected TestFlight build number %r" % latest)
+          existing = [] if latest in ("", "0") else [latest]
+          print(next_build_number(existing, int(sys.argv[2]), 1))
+          ' "$LATEST" "${BUILD_NUMBER:?}")"
+          echo "TestFlight version ${MARKETING_VERSION} (${TF_BUILD_NUMBER}), ref ${REF}"
+          {
+            echo "MARKETING_VERSION=${MARKETING_VERSION}"
+            echo "APP_GROUP_ID=${APP_GROUP_ID}"
+            echo "TF_BUILD_NUMBER=${TF_BUILD_NUMBER}"
+          } >> "${CM_ENV:?}"
+      - name: Tools, icons, TestFlight Xcode project
+        script: |
+          set -euo pipefail
+          git submodule update --init --recursive
+          brew install xcodegen imagemagick
+          ./scripts/genicons
+          xcodegen -r . -p . -s XCodeApps/TestFlight/project.yml
+          mkdir -p SilveranTestFlight.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp Package.resolved SilveranTestFlight.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: Apply App Store profiles
+        script: |
+          set -euo pipefail
+          # Runs after xcodegen so it can replace PROVISIONING_PROFILE_SPECIFIER
+          # $(TF_PROFILE_*), which the TestFlight xcconfig leaves empty for GitHub.
+          xcode-project use-profiles \
+            --project "$CM_BUILD_DIR/SilveranTestFlight.xcodeproj" \
+            --archive-method app-store \
+            --custom-export-options='{"method":"app-store-connect","manageAppVersionAndBuildNumber":false,"testFlightInternalTestingOnly":true,"uploadSymbols":true}'
+      - name: Archive and verify
+        script: |
+          set -euo pipefail
+          : "${MARKETING_VERSION:?}" "${APP_GROUP_ID:?}" "${TF_BUILD_NUMBER:?}"
+          PROJECT=SilveranTestFlight.xcodeproj
+          SCHEME="ink+amp TestFlight (iOS)"
+          DD="$CM_BUILD_DIR/.build-testflight/DerivedData"
+          xcodebuild -resolvePackageDependencies -project "$PROJECT" -scheme "$SCHEME" \
+            -derivedDataPath "$DD" -onlyUsePackageVersionsFromResolvedFile
+          python3 scripts/testflight/tf.py patch-wordaligner "$DD/SourcePackages"
+          xcode-project build-ipa \
+            --project "$CM_BUILD_DIR/$PROJECT" \
+            --scheme "$SCHEME" \
+            --config Release \
+            --archive-directory "$CM_BUILD_DIR/.build-testflight" \
+            --archive-flags "-destination generic/platform=iOS -derivedDataPath $DD -disableAutomaticPackageResolution" \
+            --archive-xcargs "MARKETING_VERSION=$MARKETING_VERSION CURRENT_PROJECT_VERSION=$TF_BUILD_NUMBER APP_GROUP_ID=$APP_GROUP_ID COMPILATION_CACHE_ENABLE_CACHING=YES COMPILER_INDEX_STORE_ENABLE=NO"
+          rm -rf .build-testflight/ipa
+          mkdir -p .build-testflight/ipa
+          IPA=(build/ios/ipa/*.ipa)
+          [[ ${#IPA[@]} -eq 1 && -f "${IPA[0]}" ]] || { echo "expected one IPA, found ${#IPA[@]}"; exit 1; }
+          unzip -q "${IPA[0]}" -d .build-testflight/ipa
+          python3 scripts/testflight/tf.py verify-app \
+            --app ".build-testflight/ipa/Payload/Silveran Reader.app" \
+            --marketing "$MARKETING_VERSION" \
+            --build "$TF_BUILD_NUMBER" \
+            --group "$APP_GROUP_ID"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        # Upload only. testFlightInternalTestingOnly IPAs cannot be sent to
+        # external beta review. Internal testers get the build when the
+        # existing internal group distributes automatically.
+        submit_to_testflight: false
+        submit_to_app_store: false
