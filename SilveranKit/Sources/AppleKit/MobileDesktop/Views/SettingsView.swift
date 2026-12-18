@@ -404,119 +404,97 @@ extension SettingsView {
 #else
 extension SettingsView {
     fileprivate var iosContent: some View {
-        NavigationStack {
-            Form {
-                Section("General") {
-                    GeneralSettingsFields(sync: $config.sync)
+        Form {
+            Section("General") {
+                GeneralSettingsFields(sync: $config.sync)
+            }
+
+            GeneralSettingsFields(sync: $config.sync).autoNavigateSection
+
+            Section {
+                BedtimeSettingsRow()
+            } header: {
+                Text("Bedtime")
+            } footer: {
+                Text(
+                    "Used for Finish tonight on Home. Stored on this device only."
+                )
+            }
+
+            PlayerAppearanceSettingsSection()
+
+            Section {
+                Toggle("Tap Cover to Play", isOn: $config.library.tapToPlayPreferredPlayer)
+                if config.library.tapToPlayPreferredPlayer {
+                    Picker(
+                        "When Both Available",
+                        selection: $config.library.preferAudioOverEbook,
+                    ) {
+                        Text("Prefer Ebook").tag(false)
+                        Text("Prefer Audiobook").tag(true)
+                    }
                 }
-
-                GeneralSettingsFields(sync: $config.sync).autoNavigateSection
-
-                Section {
-                    BedtimeSettingsRow()
-                } header: {
-                    Text("Bedtime")
-                } footer: {
+            } header: {
+                Text("Library")
+            } footer: {
+                if config.library.tapToPlayPreferredPlayer {
                     Text(
-                        "Used for Finish tonight on Home. Stored on this device only."
+                        "Tapping a book cover opens the preferred player if media is downloaded. Readaloud always takes priority. Long press to access book details via context menu."
+                    )
+                } else {
+                    Text(
+                        "When enabled, tapping a book cover opens the preferred player instead of book details."
                     )
                 }
+            }
 
-                PlayerAppearanceSettingsSection()
-
-                Section("Tab Bar") {
-                    Picker("First Tab", selection: $config.library.tabBarSlot1) {
-                        ForEach(ConfigurableTab.allCases) { tab in
-                            Text(tab.label).tag(tab.rawValue)
-                        }
-                    }
-                    Picker("Second Tab", selection: $config.library.tabBarSlot2) {
-                        ForEach(ConfigurableTab.allCases) { tab in
-                            Text(tab.label).tag(tab.rawValue)
-                        }
-                    }
+            Section("Book Sources") {
+                NavigationLink {
+                    StorytellerServerSettingsView()
+                } label: {
+                    Label("Book Sources", systemImage: "externaldrive")
                 }
-
-                Section {
-                    Toggle("Tap Cover to Play", isOn: $config.library.tapToPlayPreferredPlayer)
-                    if config.library.tapToPlayPreferredPlayer {
-                        Picker(
-                            "When Both Available",
-                            selection: $config.library.preferAudioOverEbook,
-                        ) {
-                            Text("Prefer Ebook").tag(false)
-                            Text("Prefer Audiobook").tag(true)
-                        }
-                    }
-                } header: {
-                    Text("Library")
-                } footer: {
-                    if config.library.tapToPlayPreferredPlayer {
-                        Text(
-                            "Tapping a book cover opens the preferred player if media is downloaded. Readaloud always takes priority. Long press to access book details via context menu."
-                        )
-                    } else {
-                        Text(
-                            "When enabled, tapping a book cover opens the preferred player instead of book details."
-                        )
-                    }
+                NavigationLink {
+                    ServicesHealthView()
+                } label: {
+                    Label("Services & Health", systemImage: "heart.text.square")
                 }
-
-                Section("Book Sources") {
-                    NavigationLink {
-                        StorytellerServerSettingsView()
-                    } label: {
-                        Label("Book Sources", systemImage: "externaldrive")
-                    }
-                    NavigationLink {
-                        ServicesHealthView()
-                    } label: {
-                        Label("Services & Health", systemImage: "heart.text.square")
-                    }
-                    NavigationLink {
-                        RequestActivityView()
-                    } label: {
-                        Label("Request Activity", systemImage: "tray.full")
-                    }
+                NavigationLink {
+                    RequestActivityView()
+                } label: {
+                    Label("Request Activity", systemImage: "tray.full")
                 }
+            }
 
-                Section("Podcasts") {
-                    NavigationLink {
-                        PodcastDownloadsSettingsView()
-                    } label: {
-                        Label("Downloads", systemImage: "arrow.down.circle")
-                    }
+            Section("Podcasts") {
+                NavigationLink {
+                    PodcastDownloadsSettingsView()
+                } label: {
+                    Label("Downloads", systemImage: "arrow.down.circle")
                 }
+            }
 
-                Section {
-                    StatsLastSyncSettingsRow()
-                } header: {
-                    Text("Stats")
-                } footer: {
-                    Text(
-                        "Minutes sync across your devices when Storyteller is signed in (same account as progress sync). Tap the row to retry sync."
+            Section {
+                StatsLastSyncSettingsRow()
+                YouTubePlayheadLastSyncSettingsRow()
+                PodcastSyncLastSyncSettingsRow()
+                Button {
+                    NotificationCenter.default.post(name: .punkRallyRetryStatsSync, object: nil)
+                    NotificationCenter.default.post(
+                        name: .punkRallyRetryYouTubePlayheadSync,
+                        object: nil
                     )
+                    NotificationCenter.default.post(name: .punkRallyRetryPodcastSync, object: nil)
+                } label: {
+                    Label("Sync all now", systemImage: "arrow.triangle.2.circlepath")
                 }
-
-                Section {
-                    YouTubePlayheadLastSyncSettingsRow()
-                } header: {
-                    Text("YouTube playheads")
-                } footer: {
-                    Text(
-                        "Matched YouTube resume points sync across your devices when Storyteller is signed in (same account as Stats). Offline resume still uses the local playhead. Tap the row to retry sync."
-                    )
-                }
-
-                Section {
-                    PodcastSyncLastSyncSettingsRow()
-                } header: {
-                    Text("Podcast sync")
-                } footer: {
-                    Text(
-                        "Subscriptions and episode playheads sync across your devices when Storyteller is signed in (same account as Stats). Downloads stay on each device. Tap the row to retry sync."
-                    )
-                }
+            } header: {
+                Text("Sync")
+            } footer: {
+                Text(
+                    "Stats, podcast subscriptions, and playheads sync across your devices when Storyteller is signed in. Downloads stay on each device. Tap any row to retry."
+                )
+            }
 
                 LazyLibrarianSettingsSection(
                     enabled: $config.lazyLibrarianEnabled,
@@ -646,9 +624,8 @@ extension SettingsView {
                 } footer: {
                     Text("AltStore identity stamp (America/New_York MMDDYY.HHmm).")
                 }
-            }
-            .navigationTitle("Settings")
         }
+        .navigationTitle("Settings")
     }
 }
 
