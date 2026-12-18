@@ -27,7 +27,7 @@ public struct StorytellerServerSettingsView: View {
         Form {
             Section {
                 Text(
-                    "Book sources are where Silveran Reader acquires books, such as a local folder or a remote Storyteller server."
+                    "Book sources are where ink+amp acquires books, such as a local folder or a remote Storyteller server."
                 )
                 .foregroundStyle(.secondary)
             }

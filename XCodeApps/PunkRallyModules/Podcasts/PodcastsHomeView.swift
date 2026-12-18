@@ -16,12 +16,25 @@ import SilveranKit
 
 /// Podcasts tab: shows grid, latest episodes, Find shows, and paste-URL fallback.
 struct PodcastsHomeView: View {
+    private enum PodcastsSegment: String, CaseIterable, Identifiable {
+        case shows = "Shows"
+        case latest = "Latest"
+        var id: String { rawValue }
+    }
+
+    private struct LatestEpisodeItem: Identifiable {
+        let episode: PRPodcastEpisode
+        let showTitle: String
+        let feedURL: URL?
+        var id: String { "\(feedURL?.absoluteString ?? showTitle)|\(episode.id)" }
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.inkAmpTheme) private var inkAmpTheme
     @State private var viewModel = PodcastsViewModel()
+    @State private var segment: PodcastsSegment = .shows
     @State private var showFindShows = false
     @State private var showAddFeed = false
-    @State private var selectedShow: PRPodcastShow?
     @State private var refreshTask: Task<Void, Never>?
     @State private var showPlaybackQueue = false
     @State private var playbackQueue = PodcastPlaybackQueueStore.shared
@@ -29,6 +42,23 @@ struct PodcastsHomeView: View {
 
     private var chrome: PunkRallyTheme.Chrome {
         PunkRallyTheme.Chrome(theme: inkAmpTheme)
+    }
+
+    private var latestEpisodes: [LatestEpisodeItem] {
+        let items = viewModel.playableShows.flatMap { show in
+            show.episodes.map { episode in
+                LatestEpisodeItem(
+                    episode: episode,
+                    showTitle: show.title,
+                    feedURL: show.feedURL
+                )
+            }
+        }
+        return Array(
+            items.sorted {
+                ($0.episode.publishedAt ?? .distantPast) > ($1.episode.publishedAt ?? .distantPast)
+            }.prefix(50)
+        )
     }
 
     var body: some View {
@@ -87,10 +117,6 @@ struct PodcastsHomeView: View {
                 AddPodcastFeedView(viewModel: viewModel)
                     .punkRallyMiniPlayerInset()
             }
-            .sheet(item: $selectedShow) { show in
-                PodcastShowView(viewModel: viewModel, show: show)
-                    .punkRallyMiniPlayerInset()
-            }
             .sheet(isPresented: $showPlaybackQueue) {
                 PodcastPlaybackQueueView()
                     .punkRallyMiniPlayerInset()
@@ -115,35 +141,81 @@ struct PodcastsHomeView: View {
     }
 
     private var contentList: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                if !viewModel.playableShows.isEmpty {
-                    Text("Latest")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(chrome.text)
-                }
-
-                ForEach(viewModel.playableShows) { show in
-                    Button {
-                        selectedShow = show
-                    } label: {
-                        PodcastShowRow(
-                            show: show,
-                            chrome: chrome,
-                            hasNewActivity: activityStore.showsNewActivity(
-                                feedURL: show.feedURL,
-                                latestPublish: show.lastUpdated
-                            )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(podcastRowLabel(show))
+        VStack(spacing: 0) {
+            Picker("Podcasts section", selection: $segment) {
+                ForEach(PodcastsSegment.allCases) { value in
+                    Text(value.rawValue).tag(value)
                 }
             }
+            .pickerStyle(.segmented)
             .padding(.horizontal, PunkRallyTheme.Metric.screenInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, 8)
+            .background(chrome.bg)
+
+            switch segment {
+            case .shows:
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(viewModel.playableShows) { show in
+                            NavigationLink {
+                                PodcastShowView(
+                                    viewModel: viewModel,
+                                    show: show,
+                                    isPresentedAsSheet: false
+                                )
+                            } label: {
+                                PodcastShowRow(
+                                    show: show,
+                                    chrome: chrome,
+                                    hasNewActivity: activityStore.showsNewActivity(
+                                        feedURL: show.feedURL,
+                                        latestPublish: show.lastUpdated
+                                    )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(podcastRowLabel(show))
+                        }
+                    }
+                    .padding(.horizontal, PunkRallyTheme.Metric.screenInset)
+                    .padding(.vertical, 12)
+                }
+                .background(chrome.bg)
+            case .latest:
+                if latestEpisodes.isEmpty {
+                    VStack(spacing: 12) {
+                        Text("No recent episodes")
+                            .font(.headline)
+                            .foregroundStyle(chrome.text)
+                        Text("Pull down to refresh your subscribed feeds.")
+                            .font(.subheadline)
+                            .foregroundStyle(chrome.textMuted)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(chrome.bg)
+                } else {
+                    List {
+                        ForEach(latestEpisodes) { item in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.showTitle)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(chrome.textMuted)
+                                    .lineLimit(1)
+                                EpisodeRow(
+                                    episode: item.episode,
+                                    chrome: chrome,
+                                    viewModel: viewModel,
+                                    showFeedURL: item.feedURL
+                                )
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(chrome.bg)
+                }
+            }
         }
-        .background(chrome.bg)
     }
 
     private func podcastRowLabel(_ show: PRPodcastShow) -> String {
@@ -432,11 +504,13 @@ struct PodcastShowView: View {
     @Environment(\.dismiss) private var dismiss
     let viewModel: PodcastsViewModel
     let show: PRPodcastShow
+    var isPresentedAsSheet: Bool = true
 
     @State private var isSubscribed = false
     @State private var isSubscribing = false
     @State private var episodeFilter: ShowEpisodeFilter = .all
     @State private var downloadStore = PodcastDownloadStore.shared
+    @State private var showUnsubscribeConfirm = false
 
     private var chrome: PunkRallyTheme.Chrome {
         PunkRallyTheme.Chrome(theme: inkAmpTheme)
@@ -446,131 +520,157 @@ struct PodcastShowView: View {
         show.episodes.filter { episodeMatchesFilter($0) }
     }
 
+    @ViewBuilder
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack(alignment: .top, spacing: 12) {
-                        AsyncImage(url: show.coverURL) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color(white: 0.12))
-                                .overlay(
-                                    Image(systemName: "mic.fill")
-                                        .foregroundStyle(Color.white.opacity(0.72))
-                                )
-                        }
-                        .frame(width: 96, height: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+        if isPresentedAsSheet {
+            NavigationStack {
+                showListContent
+            }
+        } else {
+            showListContent
+        }
+    }
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(show.title).font(.title3.weight(.bold))
-                            if let author = show.author {
-                                Text(author).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            KindBadgeView(kind: .podcast, scheme: colorScheme)
-                        }
-                        Spacer()
+    private var showListContent: some View {
+        List {
+            Section {
+                HStack(alignment: .top, spacing: 12) {
+                    AsyncImage(url: show.coverURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color(white: 0.12))
+                            .overlay(
+                                Image(systemName: "mic.fill")
+                                    .foregroundStyle(Color.white.opacity(0.72))
+                            )
                     }
-                    .padding(.vertical, 8)
+                    .frame(width: 96, height: 96)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                    if let description = show.description {
-                        Text(description)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if !isSubscribed, show.feedURL != nil {
-                        Button {
-                            Task { await subscribeFromPreview() }
-                        } label: {
-                            if isSubscribing {
-                                ProgressView()
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                            } else {
-                                Text("Subscribe")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                            }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(show.title).font(.title3.weight(.bold))
+                        if let author = show.author {
+                            Text(author).font(.subheadline).foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isSubscribing)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                        .accessibilityLabel("Subscribe to \(show.title)")
+                        KindBadgeView(kind: .podcast, scheme: colorScheme)
                     }
+                    Spacer()
+                }
+                .padding(.vertical, 8)
 
-                    if isSubscribed {
-                        Picker("Filter", selection: $episodeFilter) {
-                            ForEach(ShowEpisodeFilter.allCases) { filter in
-                                Text(filter.title).tag(filter)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                    }
+                if let description = show.description {
+                    Text(description)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
 
-                Section(isSubscribed ? "Episodes" : "Episodes preview") {
-                    if show.episodes.isEmpty {
-                        Text("No episodes yet — check back later.")
-                            .foregroundStyle(.secondary)
-                    } else if filteredEpisodes.isEmpty {
-                        Text("No episodes match this filter.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(previewEpisodes) { episode in
-                            if isSubscribed {
-                                EpisodeRow(
-                                    episode: episode,
-                                    chrome: chrome,
-                                    viewModel: viewModel,
-                                    showFeedURL: show.feedURL
-                                )
-                            } else {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(episode.title)
-                                        .font(.subheadline.weight(.medium))
-                                    if let published = episode.publishedAt {
-                                        Text(PodcastActivity.releaseDateLabel(for: published))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
+                if !isSubscribed, show.feedURL != nil {
+                    Button {
+                        Task { await subscribeFromPreview() }
+                    } label: {
+                        if isSubscribing {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        } else {
+                            Text("Subscribe")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isSubscribing)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .accessibilityLabel("Subscribe to \(show.title)")
+                }
+
+                if isSubscribed {
+                    Picker("Filter", selection: $episodeFilter) {
+                        ForEach(ShowEpisodeFilter.allCases) { filter in
+                            Text(filter.title).tag(filter)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                }
+            }
+
+            Section(isSubscribed ? "Episodes" : "Episodes preview") {
+                if show.episodes.isEmpty {
+                    Text("No episodes yet — check back later.")
+                        .foregroundStyle(.secondary)
+                } else if filteredEpisodes.isEmpty {
+                    Text("No episodes match this filter.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(previewEpisodes) { episode in
+                        if isSubscribed {
+                            EpisodeRow(
+                                episode: episode,
+                                chrome: chrome,
+                                viewModel: viewModel,
+                                showFeedURL: show.feedURL
+                            )
+                        } else {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(episode.title)
+                                    .font(.subheadline.weight(.medium))
+                                if let published = episode.publishedAt {
+                                    Text(PodcastActivity.releaseDateLabel(for: published))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                 }
-                                .padding(.vertical, 2)
                             }
+                            .padding(.vertical, 2)
                         }
                     }
                 }
             }
-            .navigationTitle(show.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // Left: clear Unsubscribe when subscribed. Right: Done.
-                // (No checkmark-as-unsubscribe.)
-                ToolbarItem(placement: .cancellationAction) {
-                    if isSubscribed {
-                        Button("Unsubscribe") {
-                            Task { await unsubscribeAndClose() }
+        }
+        .navigationTitle(show.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isSubscribed, show.feedURL != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button(role: .destructive) {
+                            showUnsubscribeConfirm = true
+                        } label: {
+                            Label("Unsubscribe", systemImage: "minus.circle")
                         }
-                        .disabled(show.feedURL == nil)
+                    } label: {
+                        Label("Show options", systemImage: "ellipsis.circle")
                     }
                 }
+            }
+            if isPresentedAsSheet {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         dismiss()
                     }
                 }
             }
-            .onAppear {
-                guard let feedURL = show.feedURL else { return }
-                let subscribed = viewModel.subscribedFeedURLs.contains(feedURL)
-                isSubscribed = subscribed
-                if subscribed {
-                    viewModel.acknowledgePodcastViewed(show)
-                }
+        }
+        .confirmationDialog(
+            "Unsubscribe from \(show.title)?",
+            isPresented: $showUnsubscribeConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Unsubscribe", role: .destructive) {
+                Task { await unsubscribeAndClose() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You can subscribe again later from Find shows.")
+        }
+        .onAppear {
+            guard let feedURL = show.feedURL else { return }
+            let subscribed = viewModel.subscribedFeedURLs.contains(feedURL)
+            isSubscribed = subscribed
+            if subscribed {
+                viewModel.acknowledgePodcastViewed(show)
             }
         }
     }
@@ -1049,7 +1149,7 @@ private struct PodcastDownloadIntentSheet: View {
                     )
                     downloadChoiceButton(
                         title: "Strip ads, then download",
-                        subtitle: "Clean path (stub strip this IPA)",
+                        subtitle: "Removes ads before saving offline",
                         intent: .clean
                     )
                 }
