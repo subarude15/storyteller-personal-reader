@@ -54,27 +54,34 @@ public struct DownloadsView: View {
         .refreshable { await refresh(forceBackend: true) }
         #endif
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if !buckets.failed.isEmpty || !buckets.recent.isEmpty {
+                    Menu {
+                        if !buckets.failed.isEmpty {
+                            Button(role: .destructive) {
+                                showClearFailedConfirm = true
+                            } label: {
+                                Label("Clear Failed (\(buckets.failed.count))", systemImage: "trash")
+                            }
+                        }
+                        if !buckets.recent.isEmpty {
+                            Button {
+                                Task { await clearCompleted() }
+                            } label: {
+                                Label("Clear Completed", systemImage: "checkmark.circle")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Download actions")
+                }
                 Button {
                     showManualAdd = true
                 } label: {
                     Image(systemName: "plus")
                 }
                 .accessibilityLabel("Add Download")
-            }
-            if !buckets.failed.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Clear Failed") {
-                        showClearFailedConfirm = true
-                    }
-                }
-            }
-            if !buckets.recent.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Clear Completed") {
-                        Task { await clearCompleted() }
-                    }
-                }
             }
         }
         .confirmationDialog(
@@ -125,7 +132,7 @@ public struct DownloadsView: View {
     @ViewBuilder
     private func jobSection(_ title: String, _ items: [ManualDownloadJob]) -> some View {
         if !items.isEmpty {
-            Section(title) {
+            Section {
                 ForEach(items) { job in
                     DownloadsJobRow(job: job, busyID: busyID) {
                         await retry(job)
@@ -141,6 +148,24 @@ public struct DownloadsView: View {
                         await deleteLocal(job)
                     } onDeleteAttempt: { deleteFromTorBox in
                         await deleteAttempt(job, deleteFromTorBox: deleteFromTorBox)
+                    }
+                }
+            } header: {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    if title == "Failed" {
+                        Button("Clear Failed", role: .destructive) {
+                            showClearFailedConfirm = true
+                        }
+                        .font(.caption.weight(.semibold))
+                        .textCase(nil)
+                    } else if title == "Recent" {
+                        Button("Clear") {
+                            Task { await clearCompleted() }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .textCase(nil)
                     }
                 }
             }
@@ -333,6 +358,14 @@ private struct DownloadsJobRow: View {
         }
         .padding(.vertical, 4)
         .accessibilityIdentifier("downloads-job-\(job.id)")
+        .swipeActions(edge: .trailing, allowsFullSwipe: !needsTorBoxDeleteConfirm) {
+            Button(role: .destructive) {
+                triggerDelete()
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .disabled(busyID != nil)
+        }
         .confirmationDialog(
             "Remove download?",
             isPresented: $showTorBoxDeleteConfirm,
@@ -349,6 +382,18 @@ private struct DownloadsJobRow: View {
             Text(
                 "Delete from TorBox removes the cloud torrent. Files already transferred to your NAS will not be deleted."
             )
+        }
+    }
+
+    private var needsTorBoxDeleteConfirm: Bool {
+        job.backend == .torbox && job.viaTorBoxarr != true
+    }
+
+    private func triggerDelete() {
+        if needsTorBoxDeleteConfirm {
+            showTorBoxDeleteConfirm = true
+        } else {
+            Task { await onDeleteAttempt(false) }
         }
     }
 
@@ -390,42 +435,60 @@ private struct DownloadsJobRow: View {
 
     @ViewBuilder
     private var actions: some View {
-        HStack {
+        HStack(spacing: 8) {
             if job.canTransferToNASNow {
                 Button("Transfer to NAS") { Task { await onTransferToNAS() } }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .disabled(busyID != nil)
             }
             switch job.retryAction {
                 case .retryUpload:
                     Button("Retry Upload") { Task { await onRetryUpload() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .disabled(busyID != nil)
                     Button("Delete Local Copy", role: .destructive) { Task { await onDeleteLocal() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .disabled(busyID != nil)
                 case .retryDownload:
                     Button("Retry Download") { Task { await onRetryDownload() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .disabled(busyID != nil)
                 case .retryTorrent:
                     Button("Retry") { Task { await onRetry() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .disabled(busyID != nil)
                 case .retryRouting:
                     Button("Retry Move") { Task { await onRetryRouting() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .disabled(busyID != nil)
                 case .retryTransfer:
                     Button("Retry Transfer") { Task { await onTransferToNAS() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .disabled(busyID != nil)
                 case .none:
                     EmptyView()
             }
             if job.status == .failed || job.status == .ready || job.status == .complete {
-                if job.backend == .torbox, job.viaTorBoxarr != true {
+                if needsTorBoxDeleteConfirm {
                     Button("Remove", role: .destructive) {
                         showTorBoxDeleteConfirm = true
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .disabled(busyID != nil)
                 } else if job.status == .failed || job.status == .ready {
-                    Button("Delete Attempt", role: .destructive) {
+                    Button("Delete", role: .destructive) {
                         Task { await onDeleteAttempt(false) }
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .disabled(busyID != nil)
                 }
             }

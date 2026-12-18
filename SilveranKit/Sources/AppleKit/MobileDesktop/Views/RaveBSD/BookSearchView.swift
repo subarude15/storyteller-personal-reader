@@ -2,10 +2,13 @@
 import SilveranKit
 import SwiftUI
 
-/// Book search sheet with RaveBSD (default), LazyLibrarian request, and Manual Search.
+/// Book search & request sheet: searches RaveBSD first by default, with
+/// inline LazyLibrarian request fallback and Manual Search.
 struct BookSearchView: View {
     let book: ManualSearchBookContext
     var initialProvider: BookSearchProviderKind? = nil
+    var owned: Set<BookRequestFormat> = []
+    var autoSearch: Bool = true
 
     @Environment(\.dismiss) private var dismiss
     @State private var provider: BookSearchProviderKind
@@ -14,6 +17,7 @@ struct BookSearchView: View {
     @State private var authorField: String
     @State private var mediaMode: RaveBSDMediaMode
     @State private var searching = false
+    @State private var hasRunSearch = false
     @State private var results: [RaveBSDSearchResult] = []
     @State private var meta: RaveBSDSearchMeta = RaveBSDSearchMeta()
     @State private var errorMessage: String?
@@ -26,10 +30,20 @@ struct BookSearchView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var lazyLibrarianBusy = false
     @State private var lazyLibrarianMessage: String?
+    @State private var trackedRequest: RequestActivityItem?
+    @State private var showingMatches = false
+    @State private var resolvingMatch = false
 
-    init(book: ManualSearchBookContext, initialProvider: BookSearchProviderKind? = nil) {
+    init(
+        book: ManualSearchBookContext,
+        initialProvider: BookSearchProviderKind? = nil,
+        owned: Set<BookRequestFormat> = [],
+        autoSearch: Bool = true,
+    ) {
         self.book = book
         self.initialProvider = initialProvider
+        self.owned = owned
+        self.autoSearch = autoSearch
         let preferred = initialProvider
             ?? BookSearchProviderKind.preference(
                 from: "" // filled in onAppear from settings
@@ -40,6 +54,8 @@ struct BookSearchView: View {
         _authorField = State(initialValue: book.authorDisplay)
         if let requested = book.requestedMediaType {
             _mediaMode = State(initialValue: RaveBSDMediaMode(mediaType: requested))
+        } else if owned.contains(.ebook), !owned.contains(.audiobook) {
+            _mediaMode = State(initialValue: .audiobooks)
         } else {
             _mediaMode = State(initialValue: .ebooks)
         }
@@ -57,7 +73,7 @@ struct BookSearchView: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("book-search-provider")
                 } footer: {
-                    Text("Switching providers keeps your query. Downloads never start until you confirm.")
+                    Text("Searches RaveBSD first. Switch to LazyLibrarian to queue a server request, or Manual Search.")
                 }
 
                 Section {
@@ -82,7 +98,7 @@ struct BookSearchView: View {
                         lazyLibrarianSection
                 }
             }
-            .navigationTitle("Book Search")
+            .navigationTitle("Find & Request")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -98,6 +114,11 @@ struct BookSearchView: View {
                 let config = await SettingsActor.shared.config
                 if initialProvider == nil {
                     provider = BookSearchProviderKind.preference(from: config.bookSearchDefaultProvider)
+                }
+                refreshTrackedRequest()
+                if autoSearch, !hasRunSearch, provider == .raveBSD, canSearch {
+                    hasRunSearch = true
+                    await runSearch()
                 }
             }
             // Temporary provider switches must not overwrite Settings → default provider.
@@ -124,6 +145,17 @@ struct BookSearchView: View {
             } message: {
                 if let pendingDownload {
                     Text(downloadConfirmMessage(pendingDownload))
+                }
+            }
+            .sheet(isPresented: $showingMatches) {
+                if let trackedRequest {
+                    LazyLibrarianMatchReviewSheet(candidates: trackedRequest.matchCandidates ?? []) { candidate in
+                        resolveLazyLibrarianMatch(trackedRequest, candidate: candidate)
+                    }
+                    #if os(iOS)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    #endif
                 }
             }
             #if os(iOS)
@@ -230,22 +262,93 @@ struct BookSearchView: View {
             }
         } else if !searching, errorMessage == nil, activeBaseURL != nil {
             Section {
-                Text("No results")
+                Text("No RaveBSD results found.")
                     .foregroundStyle(.secondary)
             }
+        }
+
+        if !searching, (hasRunSearch || errorMessage != nil || !results.isEmpty) {
+            lazyLibrarianFallbackSection
+        }
+    }
+
+    @ViewBuilder
+    private var lazyLibrarianFallbackSection: some View {
+        Section {
+            lazyLibrarianFormatRow(.ebook)
+            lazyLibrarianFormatRow(.audiobook)
+            Button {
+                let formats = missingLazyLibrarianFormats(from: [.ebook, .audiobook])
+                Task { await submitLazyLibrarian(formats: formats) }
+            } label: {
+                if lazyLibrarianBusy {
+                    HStack {
+                        ProgressView()
+                        Text("Adding to LazyLibrarian…")
+                    }
+                } else {
+                    Label("Add Both to LazyLibrarian", systemImage: "paperplane")
+                }
+            }
+            .disabled(
+                lazyLibrarianBusy
+                    || canonicalWork() == nil
+                    || missingLazyLibrarianFormats(from: [.ebook, .audiobook]).isEmpty
+            )
+            if let lazyLibrarianMessage {
+                Text(lazyLibrarianMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let trackedRequest {
+                LazyLibrarianMatchActionButtons(
+                    item: trackedRequest,
+                    isBusy: lazyLibrarianBusy || resolvingMatch,
+                    resolving: resolvingMatch,
+                    onReview: { showingMatches = true },
+                    onUseBest: { useBestLazyLibrarianMatch(trackedRequest) },
+                )
+            }
+        } header: {
+            Text("Add to LazyLibrarian")
+        } footer: {
+            Text("Didn't find what you need on RaveBSD? Queue this book on LazyLibrarian to keep searching automatically.")
         }
     }
 
     @ViewBuilder
     private var lazyLibrarianSection: some View {
+        if let trackedRequest, !trackedRequest.formatStatuses.isEmpty {
+            Section("Current request") {
+                ForEach(trackedRequest.formatStatuses, id: \.format) { format in
+                    HStack {
+                        Text(format.format.label)
+                        Spacer()
+                        Text(format.status.label)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let detail = format.detail {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                LazyLibrarianMatchActionButtons(
+                    item: trackedRequest,
+                    isBusy: lazyLibrarianBusy || resolvingMatch,
+                    resolving: resolvingMatch,
+                    onReview: { showingMatches = true },
+                    onUseBest: { useBestLazyLibrarianMatch(trackedRequest) },
+                )
+            }
+        }
+
         Section {
-            Text(
-                "LazyLibrarian queues a request on your server. It does not show a pickable result list here."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            lazyLibrarianFormatRow(.ebook)
+            lazyLibrarianFormatRow(.audiobook)
             Button {
-                Task { await submitLazyLibrarian() }
+                let formats = missingLazyLibrarianFormats(from: [.ebook, .audiobook])
+                Task { await submitLazyLibrarian(formats: formats) }
             } label: {
                 if lazyLibrarianBusy {
                     HStack {
@@ -253,10 +356,14 @@ struct BookSearchView: View {
                         Text("Sending request…")
                     }
                 } else {
-                    Label("Request ebook + audiobook", systemImage: "paperplane")
+                    Label("Request Both", systemImage: "paperplane")
                 }
             }
-            .disabled(lazyLibrarianBusy || canonicalWork() == nil)
+            .disabled(
+                lazyLibrarianBusy
+                    || canonicalWork() == nil
+                    || missingLazyLibrarianFormats(from: [.ebook, .audiobook]).isEmpty
+            )
             if let lazyLibrarianMessage {
                 Text(lazyLibrarianMessage)
                     .font(.caption)
@@ -264,24 +371,111 @@ struct BookSearchView: View {
             }
         } header: {
             Text("LazyLibrarian")
+        } footer: {
+            Text("LazyLibrarian queues a request on your server and searches automatically.")
         }
     }
 
-    private func submitLazyLibrarian() async {
-        guard let work = canonicalWork() else { return }
+    private func lazyLibrarianFormatRow(_ format: BookRequestFormat) -> some View {
+        HStack {
+            Text(format.label)
+            Spacer()
+            if owned.contains(format) {
+                Text("In library")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else if let status = trackedRequest?.status(for: format) {
+                switch status.status {
+                    case .availableInLibrary, .available, .alreadyAvailable, .downloaded,
+                        .wanted, .searching, .snatched, .requested, .alreadyRequested:
+                        Text(status.status.label)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    case .failed, .needsAttention, .unknown:
+                        Button("Add") {
+                            Task { await submitLazyLibrarian(formats: [format]) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(lazyLibrarianBusy || canonicalWork() == nil)
+                }
+            } else {
+                Button("Add") {
+                    Task { await submitLazyLibrarian(formats: [format]) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(lazyLibrarianBusy || canonicalWork() == nil)
+            }
+        }
+    }
+
+    private func missingLazyLibrarianFormats(from formats: [BookRequestFormat]) -> [BookRequestFormat] {
+        formats.filter { format in
+            if owned.contains(format) { return false }
+            guard let status = trackedRequest?.status(for: format) else { return true }
+            switch status.status {
+                case .availableInLibrary, .available, .alreadyAvailable, .downloaded,
+                    .wanted, .searching, .snatched, .requested, .alreadyRequested:
+                    return false
+                case .failed, .needsAttention, .unknown:
+                    return true
+            }
+        }
+    }
+
+    private func refreshTrackedRequest() {
+        let workID = book.openLibraryWorkID ?? canonicalWork()?.workID
+        if let workID {
+            trackedRequest = RequestActivityStore.shared.item(forWorkID: workID)
+        }
+    }
+
+    private func submitLazyLibrarian(formats: [BookRequestFormat]) async {
+        guard !formats.isEmpty, let work = canonicalWork() else { return }
         lazyLibrarianBusy = true
         defer { lazyLibrarianBusy = false }
         let submission = await BookRequests.submit(
             work: work,
-            formats: [.ebook, .audiobook],
+            formats: formats,
             providerOverride: .lazyLibrarian,
         )
+        refreshTrackedRequest()
         if let message = submission.message, !message.isEmpty {
             lazyLibrarianMessage = message
-        } else if let first = submission.outcomes.first {
-            lazyLibrarianMessage = "\(first.format.label): \(first.detail)"
+        } else if !submission.outcomes.isEmpty {
+            lazyLibrarianMessage = submission.outcomes
+                .map { "\($0.format.label): \($0.detail)" }
+                .joined(separator: "\n")
         } else {
-            lazyLibrarianMessage = "Request sent."
+            lazyLibrarianMessage = "Request sent to LazyLibrarian."
+        }
+    }
+
+    private func useBestLazyLibrarianMatch(_ item: RequestActivityItem) {
+        guard let candidate = LazyLibrarianMatcher.bestResolvable(
+            work: item.canonicalWorkForRetry(),
+            candidates: item.matchCandidates ?? [],
+        ) else { return }
+        resolveLazyLibrarianMatch(item, candidate: candidate)
+    }
+
+    private func resolveLazyLibrarianMatch(
+        _ item: RequestActivityItem,
+        candidate: LazyLibrarianCandidate,
+    ) {
+        guard !resolvingMatch else { return }
+        resolvingMatch = true
+        Task {
+            let result = await BookRequests.resolveLazyLibrarianMatch(item: item, candidate: candidate)
+            if let message = result.message, !message.isEmpty {
+                lazyLibrarianMessage = message
+            } else if let first = result.outcomes.first {
+                lazyLibrarianMessage = "\(first.format.label): \(first.detail)"
+            }
+            trackedRequest = RequestActivityStore.shared.item(id: item.id)
+                ?? (book.openLibraryWorkID.flatMap { RequestActivityStore.shared.item(forWorkID: $0) })
+            resolvingMatch = false
         }
     }
 

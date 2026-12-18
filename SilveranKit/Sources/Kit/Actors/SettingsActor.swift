@@ -83,7 +83,7 @@ public struct SilveranGlobalConfig: Codable, Equatable, Sendable {
             bookSearchLANBaseURL = RaveBSDURL.defaultLocal
         }
         if let remote = try? container.decodeIfPresent(String.self, forKey: .raveBSDRemoteURL) {
-            raveBSDRemoteURL = remote
+            raveBSDRemoteURL = RaveBSDURL.sanitizeRemote(remote)
         } else {
             raveBSDRemoteURL = RaveBSDURL.defaultRemote
         }

@@ -104,8 +104,43 @@ public enum ManualSearchCatalog {
         builtIn.first { $0.id == id }
     }
 
+    /// Legacy custom Manual Search entries that are no longer offered
+    /// (superseded by native RaveBSD or retired).
+    public static func isDeprecatedProvider(_ provider: ManualSearchProvider) -> Bool {
+        let name = provider.name
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "’", with: "'")
+        let template = provider.searchURLTemplate
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let id = provider.id.lowercased()
+
+        let blockedNames = [
+            "ravebooksearch",
+            "rave book search",
+            "anna's archive",
+            "annas archive",
+        ]
+        if blockedNames.contains(where: { name.contains($0) }) {
+            return true
+        }
+
+        let blockedTerms = [
+            "ravebooksearch",
+            "rave.punkandrally.com",
+            "192.168.1.2:8686",
+            "annas-archive",
+            "annas_archive",
+        ]
+        if blockedTerms.contains(where: { template.contains($0) || id.contains($0) }) {
+            return true
+        }
+        return false
+    }
+
     /// Overlay synced records on the built-in catalog. Unknown built-in IDs
-    /// are ignored; new catalog entries that a device has not seen yet append.
+    /// and deprecated providers are dropped; new catalog entries append.
     public static func resolve(synced: [ManualSearchProvider]?) -> [ManualSearchProvider] {
         guard let synced, !synced.isEmpty else {
             return builtIn
@@ -116,6 +151,9 @@ public enum ManualSearchCatalog {
         var seen = Set<String>()
 
         for record in synced.sorted(by: { $0.sortOrder < $1.sortOrder }) {
+            if isDeprecatedProvider(record) {
+                continue
+            }
             if record.isBuiltIn {
                 guard let catalog = builtIn(id: record.id) else { continue }
                 var merged = catalog

@@ -30,9 +30,9 @@ struct RaveBSDSettingsSection: View {
             .autocorrectionDisabled()
 
             TextField(
-                "Remote URL",
+                "Remote URL (optional)",
                 text: $remoteURL,
-                prompt: Text(RaveBSDURL.defaultRemote),
+                prompt: Text("Optional — leave blank for LAN only"),
             )
             .textContentType(.URL)
             #if os(iOS)

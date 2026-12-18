@@ -35,9 +35,7 @@ struct MediaGridInfoSidebar: View {
     @State private var relatedItemOverride: BookMetadata?
     @State private var coverPalette = CoverDerivedPalette.fallback()
     @State private var showingFormatLink = false
-    @State private var showingAudiobookOptions = false
     @State private var showingBookRequest = false
-    @State private var showingManualSearch = false
     @State private var alignmentOverride: ReadaloudAlignment?
     @State private var formatActionError: String?
 
@@ -112,28 +110,11 @@ struct MediaGridInfoSidebar: View {
         .sheet(isPresented: $showingFormatLink) {
             BookFormatLinkSheet(item: currentItem)
         }
-        .sheet(isPresented: $showingAudiobookOptions) {
-            AudiobookOptionsSheet(
-                work: CanonicalBookWork.library(currentItem),
-                book: currentItem,
-            )
-            #if os(iOS)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            #endif
-        }
         .sheet(isPresented: $showingBookRequest) {
-            BookRequestSheet(
-                work: CanonicalBookWork.library(currentItem),
+            BookSearchView(
+                book: ManualSearchBookContext.from(CanonicalBookWork.library(currentItem)),
                 owned: BookRequestLibrary.ownedFormats(formatMembers),
             )
-            #if os(iOS)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            #endif
-        }
-        .sheet(isPresented: $showingManualSearch) {
-            ManualSearchView(book: ManualSearchBookContext.from(CanonicalBookWork.library(currentItem)))
             #if os(iOS)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -160,9 +141,7 @@ struct MediaGridInfoSidebar: View {
             isNarratorSummaryExpanded = false
             alignmentOverride = nil
             formatActionError = nil
-            showingAudiobookOptions = false
             showingBookRequest = false
-            showingManualSearch = false
             prepareForDisplay()
             loadDescription()
         }
@@ -258,9 +237,7 @@ struct MediaGridInfoSidebar: View {
                     MacBookDetailMediaControls(item: currentItem, presentation: .hero)
                 }
                 formatLinkButton
-                findAudiobookButton
                 requestBookButton
-                manualSearchButton
                 BookRequestStatusIndicator(book: currentItem)
                 formatAlignmentNote
 
@@ -628,9 +605,7 @@ struct MediaGridInfoSidebar: View {
                     iOSBookDetailCompactMediaControls(item: currentItem)
                 }
                 formatLinkButton
-                findAudiobookButton
                 requestBookButton
-                manualSearchButton
                 BookRequestStatusIndicator(book: currentItem)
                 formatAlignmentNote
 
@@ -859,51 +834,16 @@ struct MediaGridInfoSidebar: View {
         )
     }
 
-    private var formatGroupHasAudiobook: Bool {
-        formatMembers.contains { book in
-            guard let audiobook = book.audiobook else { return false }
-            return !audiobook.isMissing
-        }
-    }
-
-    @ViewBuilder
-    private var findAudiobookButton: some View {
-        if !formatGroupHasAudiobook {
-            Button {
-                showingAudiobookOptions = true
-            } label: {
-                Label("Find audiobook options", systemImage: "headphones")
-                    .font(.subheadline.weight(.semibold))
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("find-audiobook-options")
-            .accessibilityHint("Searches audiobook providers for this book only after you tap.")
-        }
-    }
-
     @ViewBuilder
     private var requestBookButton: some View {
         Button {
             showingBookRequest = true
         } label: {
-            Label("Request", systemImage: "paperplane")
+            Label("Find & Request", systemImage: "magnifyingglass")
                 .font(.subheadline.weight(.semibold))
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Asks LazyLibrarian or Shelfarr to search for this book.")
-    }
-
-    @ViewBuilder
-    private var manualSearchButton: some View {
-        Button {
-            showingManualSearch = true
-        } label: {
-            Label("Search manually", systemImage: "globe")
-                .font(.subheadline.weight(.semibold))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("search-manually")
-        .accessibilityHint("Search websites yourself when automatic tools cannot find this book.")
+        .accessibilityHint("Searches RaveBSD first, with LazyLibrarian and Manual Search options.")
     }
 
     @ViewBuilder

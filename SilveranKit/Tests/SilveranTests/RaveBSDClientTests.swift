@@ -545,8 +545,14 @@ struct RaveBSDSettingsDefaultsTests {
         let config = try JSONDecoder().decode(SilveranGlobalConfig.self, from: Data("{}".utf8))
         #expect(config.bookSearchLANEnabled == true)
         #expect(config.bookSearchLANBaseURL == RaveBSDURL.defaultLocal)
-        #expect(config.raveBSDRemoteURL == RaveBSDURL.defaultRemote)
+        #expect(config.raveBSDRemoteURL == "")
         #expect(config.bookSearchDefaultProvider == BookSearchProviderKind.raveBSD.rawValue)
+    }
+
+    @Test func legacyRemoteDomainIsClearedOnDecode() throws {
+        let json = #"{"raveBSDRemoteURL":"https://rave.punkandrally.com/"}"#.data(using: .utf8)!
+        let config = try JSONDecoder().decode(SilveranGlobalConfig.self, from: json)
+        #expect(config.raveBSDRemoteURL == "")
     }
 
     @Test func savedDisabledIsPreservedOnDecode() throws {

@@ -2,15 +2,21 @@
 import SilveranKit
 import SwiftUI
 
-/// Habit-based ideas. Metadata and a local save list only — no download or import.
+/// Discover surface: curated book suggestions, genre/author browse rails,
+/// saved wishlist, and fast Open Library + direct RaveBSD book search.
 struct IdeasRootView: View {
     let searchText: String
 
-    private enum IdeasMode: String, CaseIterable, Identifiable {
-        case ideas = "Ideas"
-        case saved = "Saved"
+    private enum DiscoverTab: String, CaseIterable, Identifiable {
+        case forYou = "For You"
         case browse = "Browse"
+        case saved = "Saved"
         var id: String { rawValue }
+    }
+
+    private struct DirectSearchTarget: Identifiable {
+        let id = UUID()
+        let book: ManualSearchBookContext
     }
 
     @Environment(MediaViewModel.self) private var mediaViewModel
@@ -18,38 +24,40 @@ struct IdeasRootView: View {
     @State private var saved: [ReadingIdea] = []
     @State private var dismissed: Set<String> = []
     @State private var loaded = false
-    @State private var mode: IdeasMode = .ideas
+    @State private var mode: DiscoverTab = .forYou
     @State private var rails: [BrowseRail] = []
     @State private var browseLoaded = false
     @State private var searchResults: [ReadingIdea] = []
+    @State private var searchOwnedIDs: Set<String> = []
     @State private var searchLoading = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var directSearchTarget: DirectSearchTarget?
+    @State private var loadedSearchFailed = false
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSearching: Bool {
+        !trimmedQuery.isEmpty
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Ideas section", selection: $mode) {
-                ForEach(IdeasMode.allCases) { value in
-                    Text(value.rawValue).tag(value)
-                }
+            if !isSearching {
+                pillBar
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
 
-            switch mode {
-            case .saved:
-                savedContent
-            case .browse:
-                if isSearching {
-                    searchContent
-                } else {
-                    browseContent
-                }
-            case .ideas:
-                if isSearching {
-                    searchContent
-                } else {
+            if isSearching {
+                searchContent
+            } else {
+                switch mode {
+                case .forYou:
                     suggestionsContent
+                case .browse:
+                    browseContent
+                case .saved:
+                    savedContent
                 }
             }
         }
@@ -57,10 +65,9 @@ struct IdeasRootView: View {
             await reload()
         }
         .onChange(of: mode) { _, newMode in
-            if newMode == .browse {
+            if newMode == .browse && !browseLoaded {
                 Task { await reloadBrowse() }
             }
-            runSearch(searchText)
         }
         .onChange(of: searchText) { _, newValue in
             runSearch(newValue)
@@ -69,37 +76,85 @@ struct IdeasRootView: View {
             searchTask?.cancel()
         }
         .navigationDestination(for: ReadingIdea.self) { idea in
-            IdeaDetailView(idea: idea) {
+            IdeaDetailView(
+                idea: idea,
+                isOwned: searchOwnedIDs.contains(idea.id),
+            ) {
                 saved = loadSaved()
             } onNotInterested: {
                 dismissIdea(idea)
             }
         }
+        .sheet(item: $directSearchTarget) { target in
+            BookSearchView(book: target.book, initialProvider: .raveBSD)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
     }
 
-    // MARK: Suggestions
+    // MARK: Sub-navigation pill bar (avoids double segmented control under Library | Discover)
+
+    private var pillBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(DiscoverTab.allCases) { tab in
+                    let selected = mode == tab
+                    let label =
+                        tab == .saved && !visibleSaved.isEmpty
+                        ? "\(tab.rawValue) (\(visibleSaved.count))"
+                        : tab.rawValue
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            mode = tab
+                        }
+                    } label: {
+                        Text(label)
+                            .font(.subheadline.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule()
+                                    .fill(selected ? Color.accentColor : Color.secondary.opacity(0.14))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+    }
+
+    // MARK: For You (Suggestions)
 
     @ViewBuilder
     private var suggestionsContent: some View {
         if visibleSuggestions.isEmpty {
             Group {
                 if loaded {
-                    Text("No ideas yet")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityIdentifier("ideas-empty")
+                    ContentUnavailableView(
+                        "Nothing to suggest yet",
+                        systemImage: "sparkles",
+                        description: Text("Read or rate a few books in your library, or use Search above to find any title."),
+                    )
+                    .accessibilityIdentifier("ideas-empty")
                 } else {
-                    ProgressView()
+                    ProgressView("Finding picks for you…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         } else {
             List {
-                Section("Ideas for later") {
+                Section("Inspired by your library") {
                     ForEach(visibleSuggestions) { idea in
                         NavigationLink(value: idea) {
-                            IdeaRow(idea: idea, isSaved: false)
+                            DiscoverBookRow(
+                                idea: idea,
+                                isSaved: false,
+                                isOwned: false,
+                                showReason: true,
+                            )
                         }
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
                             Button {
@@ -123,60 +178,114 @@ struct IdeasRootView: View {
         }
     }
 
-    // MARK: Search
-
-    private var isSearching: Bool {
-        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    // MARK: Search (Direct RaveBSD shortcut + Open Library catalog)
 
     @ViewBuilder
     private var searchContent: some View {
-        if searchLoading && searchResults.isEmpty {
-            ProgressView("Searching Open Library…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if searchResults.isEmpty {
-            Text("No Open Library matches.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("search-empty")
-        } else {
-            List {
-                Section("Open Library") {
+        List {
+            Section {
+                Button {
+                    directSearchTarget = DirectSearchTarget(
+                        book: ManualSearchBookContext(title: trimmedQuery)
+                    )
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Search RaveBSD for “\(trimmedQuery)”")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text("Jump straight to downloads or add to LazyLibrarian")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .accessibilityIdentifier("discover-ravebsd-direct")
+            }
+
+            if searchLoading && searchResults.isEmpty {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Searching books…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                }
+            } else if searchResults.isEmpty {
+                Section {
+                    VStack(spacing: 6) {
+                        Text("No catalog matches for “\(trimmedQuery)”")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text("Try RaveBSD above to search directly.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .accessibilityIdentifier("search-empty")
+                }
+            } else {
+                Section("Books") {
                     ForEach(searchResults) { idea in
+                        let owned = searchOwnedIDs.contains(idea.id)
                         NavigationLink(value: idea) {
-                            IdeaRow(idea: idea, isSaved: savedIDs.contains(idea.id))
+                            DiscoverBookRow(
+                                idea: idea,
+                                isSaved: savedIDs.contains(idea.id),
+                                isOwned: owned,
+                                showReason: false,
+                            )
                         }
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            Button {
-                                saveIdea(idea)
-                            } label: {
-                                Label("Save", systemImage: "bookmark")
+                            if !owned {
+                                Button {
+                                    saveIdea(idea)
+                                } label: {
+                                    Label("Save", systemImage: "bookmark")
+                                }
+                                .tint(.blue)
                             }
-                            .tint(.blue)
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                dismissIdea(idea)
-                            } label: {
-                                Label("Not interested", systemImage: "hand.thumbsdown")
+                            if !owned {
+                                Button {
+                                    directSearchTarget = DirectSearchTarget(
+                                        book: ManualSearchBookContext.from(CanonicalBookWork.idea(idea))
+                                    )
+                                } label: {
+                                    Label("Find", systemImage: "arrow.down.circle")
+                                }
+                                .tint(.accentColor)
                             }
                         }
                     }
                 }
             }
-            .listStyle(.plain)
         }
+        .listStyle(.plain)
     }
 
-    /// Debounce ~300ms, then run an Open Library title+author search. Owned /
-    /// finished / Not-interested results are filtered out; Saved keeps its local
-    /// filter (no OL search).
+    /// Debounce ~300ms, then run an Open Library title+author search.
+    /// Owned books stay visible with an "In Library" badge so explicit searches
+    /// never look broken when you already own the title.
     private func runSearch(_ raw: String) {
         searchTask?.cancel()
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, mode != .saved else {
+        guard !query.isEmpty else {
             searchResults = []
+            searchOwnedIDs = []
             searchLoading = false
             return
         }
@@ -195,18 +304,16 @@ struct IdeasRootView: View {
                     author: work.author,
                     coverURL: work.coverURL,
                     blurb: work.blurb,
-                    reason: "Open Library search",
+                    reason: "",
                     score: 1.0,
                     isbn: work.isbn,
                     subjects: work.subjects,
                     year: work.year,
                 )
             }
-            let ownedFiltered = ReadingHabitIdeas.excludingOwned(ideas, library: library)
-            searchResults = ReadingHabitIdeas.excludingDismissed(
-                ownedFiltered,
-                dismissed: DismissedReadingIdeas.load(),
-            )
+            let unownedIDs = Set(ReadingHabitIdeas.excludingOwned(ideas, library: library).map(\.id))
+            searchOwnedIDs = Set(ideas.map(\.id)).subtracting(unownedIDs)
+            searchResults = ideas
             searchLoading = false
         }
     }
@@ -218,23 +325,24 @@ struct IdeasRootView: View {
         if visibleRails.isEmpty {
             Group {
                 if browseLoaded {
-                    Text("No browse suggestions yet")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ContentUnavailableView(
+                        "No browse shelves yet",
+                        systemImage: "books.vertical",
+                        description: Text("Pull to refresh or search for a book above."),
+                    )
                 } else {
-                    ProgressView()
+                    ProgressView("Loading shelves…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 22) {
                     ForEach(visibleRails) { rail in
                         BrowseRailView(rail: rail)
                     }
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
             }
         }
     }
@@ -244,7 +352,6 @@ struct IdeasRootView: View {
         rails.compactMap { rail in
             let ideas = rail.ideas.filter {
                 !dismissed.contains(ReadingHabitIdeas.dismissKey(for: $0))
-                    && matches($0)
             }
             guard !ideas.isEmpty else { return nil }
             return BrowseRail(id: rail.id, title: rail.title, ideas: ideas)
@@ -277,7 +384,7 @@ struct IdeasRootView: View {
                 Text("Nothing saved yet")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Text("Tap a book, then Save idea to keep it here.")
+                Text("Bookmark books you want to read later.")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
@@ -288,31 +395,36 @@ struct IdeasRootView: View {
                 Section {
                     ForEach(visibleSaved) { idea in
                         NavigationLink(value: idea) {
-                            IdeaRow(idea: idea, isSaved: true)
+                            DiscoverBookRow(
+                                idea: idea,
+                                isSaved: true,
+                                isOwned: false,
+                                showReason: false,
+                            )
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
                                 unsaveIdea(idea)
                             } label: {
                                 Label("Remove", systemImage: "bookmark.slash")
                             }
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button(role: .destructive) {
                                 dismissIdea(idea)
                             } label: {
                                 Label("Not interested", systemImage: "hand.thumbsdown")
                             }
+                            .tint(.orange)
                         }
                     }
                 } header: {
                     HStack {
-                        Text("Saved")
+                        Text("Saved for later")
                         Spacer()
                         Button("Clear all") {
                             clearAllSaved()
                         }
-                        .font(.caption)
+                        .font(.caption.weight(.semibold))
+                        .textCase(nil)
                         .foregroundStyle(.tint)
                     }
                 }
@@ -329,22 +441,13 @@ struct IdeasRootView: View {
         suggestions.filter {
             !savedIDs.contains($0.id)
                 && !dismissed.contains(ReadingHabitIdeas.dismissKey(for: $0))
-                && matches($0)
         }
     }
 
     private var visibleSaved: [ReadingIdea] {
         saved.filter {
             !dismissed.contains(ReadingHabitIdeas.dismissKey(for: $0))
-                && matches($0)
         }
-    }
-
-    private func matches(_ idea: ReadingIdea) -> Bool {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return true }
-        let haystack = "\(idea.title) \(idea.author) \(idea.reason)"
-        return haystack.localizedCaseInsensitiveContains(query)
     }
 
     // MARK: Actions
@@ -370,14 +473,10 @@ struct IdeasRootView: View {
         let key = ReadingHabitIdeas.dismissKey(for: idea)
         DismissedReadingIdeas.dismiss(key)
         dismissed = DismissedReadingIdeas.load()
-        // Also drop it from the saved list (already read / don't want).
         SavedReadingIdeas.remove(idea.id)
         saved = loadSaved()
-        // Remove from the in-memory pool immediately so the row leaves at once.
         suggestions.removeAll { ReadingHabitIdeas.dismissKey(for: $0) == key }
         searchResults.removeAll { ReadingHabitIdeas.dismissKey(for: $0) == key }
-        // Refill: if the pool has thinned out, re-run the lookup so the list
-        // doesn't shrink.
         if suggestions.count < 12, !loadedSearchFailed {
             Task { await reload() }
         }
@@ -392,8 +491,6 @@ struct IdeasRootView: View {
     }
 
     // MARK: Reload
-
-    @State private var loadedSearchFailed = false
 
     private func reload() async {
         let library = mediaViewModel.library.bookMetaData
@@ -416,8 +513,6 @@ struct IdeasRootView: View {
             cached: CachedReadingIdeas.load(),
             owned: library,
         )
-        // Keep the full pool here; dismissal filtering happens at render time so
-        // dismissing reveals the next pool item (refill) until we reload.
         suggestions = presented
         saved = loadSaved()
         loaded = true
@@ -426,6 +521,7 @@ struct IdeasRootView: View {
 
 struct IdeaDetailView: View {
     let idea: ReadingIdea
+    var isOwned: Bool = false
     var onChange: () -> Void = {}
     var onNotInterested: (() -> Void)? = nil
 
@@ -433,9 +529,7 @@ struct IdeaDetailView: View {
     @State private var isSaved = false
     @State private var fetched: OpenLibraryWorkDetail?
     @State private var loadingSummary = false
-    @State private var showingAudiobookOptions = false
-    @State private var showingBookRequest = false
-    @State private var showingManualSearch = false
+    @State private var showingBookSearch = false
 
     private var description: String? {
         if let fetched, let desc = fetched.description, !desc.isEmpty { return desc }
@@ -459,23 +553,90 @@ struct IdeaDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                IdeaCover(url: idea.coverURL)
-                    .frame(width: 120, height: 180)
-                Text(idea.title)
-                    .font(.title2.weight(.semibold))
-                if !idea.author.isEmpty {
-                    Text(idea.author)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .top, spacing: 16) {
+                    DiscoverCover(url: idea.coverURL)
+                        .frame(width: 112, height: 168)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(idea.title)
+                            .font(.title3.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !idea.author.isEmpty {
+                            Text(idea.author)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let year {
+                            Text(String(year))
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        if isOwned {
+                            Label("In Library", systemImage: "checkmark.circle.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.green.opacity(0.14), in: Capsule())
+                        }
+                        if !idea.reason.isEmpty {
+                            Text(idea.reason)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                        }
+                    }
+                    Spacer(minLength: 0)
                 }
-                if !idea.reason.isEmpty {
-                    Text("Why: \(idea.reason)")
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.secondary.opacity(0.12), in: Capsule())
+
+                VStack(spacing: 10) {
+                    Button {
+                        showingBookSearch = true
+                    } label: {
+                        Label("Find & Request", systemImage: "magnifyingglass")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("find-and-request")
+                    .accessibilityHint("Searches RaveBSD first, with LazyLibrarian and Manual Search options.")
+
+                    HStack(spacing: 10) {
+                        Button {
+                            if isSaved {
+                                SavedReadingIdeas.remove(idea.id)
+                            } else {
+                                SavedReadingIdeas.save(idea)
+                            }
+                            isSaved.toggle()
+                            onChange()
+                        } label: {
+                            Label(
+                                isSaved ? "Saved" : "Save",
+                                systemImage: isSaved ? "bookmark.fill" : "bookmark",
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("save-idea")
+
+                        if let onNotInterested {
+                            Button(role: .destructive) {
+                                onNotInterested()
+                                dismiss()
+                            } label: {
+                                Label("Not interested", systemImage: "hand.thumbsdown")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("not-interested")
+                        }
+                    }
                 }
+
                 if loadingSummary {
                     HStack(spacing: 8) {
                         ProgressView()
@@ -491,104 +652,32 @@ struct IdeaDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("No English description on Open Library")
+                    Text("No summary available on Open Library.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                if !subjects.isEmpty || year != nil {
-                    HStack(spacing: 8) {
-                        if !subjects.isEmpty {
-                            Text(subjects.prefix(3).joined(separator: " · "))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        if let year {
-                            Text(String(year))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                Button {
-                    showingAudiobookOptions = true
-                } label: {
-                    Label("Find audiobook options", systemImage: "headphones")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("find-audiobook-options")
-                .accessibilityHint("Searches audiobook providers for this book only after you tap.")
-                Button {
-                    showingBookRequest = true
-                } label: {
-                    Label("Request", systemImage: "paperplane")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityHint("Asks LazyLibrarian or Shelfarr to search for this book.")
-                Button {
-                    showingManualSearch = true
-                } label: {
-                    Label("Search manually", systemImage: "globe")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("search-manually")
-                .accessibilityHint("Search websites yourself when automatic tools cannot find this book.")
-                Button {
-                    if isSaved {
-                        SavedReadingIdeas.remove(idea.id)
-                    } else {
-                        SavedReadingIdeas.save(idea)
-                    }
-                    isSaved.toggle()
-                    onChange()
-                } label: {
-                    Label(isSaved ? "Saved" : "Save idea", systemImage: isSaved ? "bookmark.fill" : "bookmark")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("save-idea")
 
-                if let onNotInterested {
-                    Button(role: .destructive) {
-                        onNotInterested()
-                        dismiss()
-                    } label: {
-                        Label("Not interested", systemImage: "hand.thumbsdown")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("not-interested")
+                if !subjects.isEmpty {
+                    Text(subjects.prefix(4).joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
         }
-        .navigationTitle("Idea")
+        .navigationTitle("Book")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showingAudiobookOptions) {
-            AudiobookOptionsSheet(
-                work: CanonicalBookWork.idea(idea),
-                book: CanonicalBookWork.idea(idea).playbackBook(),
+        .sheet(isPresented: $showingBookSearch) {
+            BookSearchView(
+                book: ManualSearchBookContext.from(CanonicalBookWork.idea(idea)),
+                initialProvider: .raveBSD,
             )
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showingBookRequest) {
-            BookRequestSheet(work: CanonicalBookWork.idea(idea), owned: [])
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showingManualSearch) {
-            ManualSearchView(book: ManualSearchBookContext.from(CanonicalBookWork.idea(idea)))
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
         }
         .task {
             isSaved = SavedReadingIdeas.contains(idea.id)
-            // Backfill a real description when search.json gave no first_sentence.
             if (idea.blurb ?? "").isEmpty, let workKey {
                 loadingSummary = true
                 fetched = await OpenLibraryIdeaLookup.fetchDetail(forKey: workKey)
@@ -598,31 +687,54 @@ struct IdeaDetailView: View {
     }
 }
 
-private struct IdeaRow: View {
+private struct DiscoverBookRow: View {
     let idea: ReadingIdea
     let isSaved: Bool
+    let isOwned: Bool
+    let showReason: Bool
+
+    private var subtitleLine: String? {
+        var parts: [String] = []
+        if !idea.author.isEmpty { parts.append(idea.author) }
+        if let year = idea.year { parts.append(String(year)) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            IdeaCover(url: idea.coverURL)
-                .frame(width: 44, height: 66)
-            VStack(alignment: .leading, spacing: 2) {
+            DiscoverCover(url: idea.coverURL)
+                .frame(width: 52, height: 78)
+            VStack(alignment: .leading, spacing: 4) {
                 Text(idea.title)
-                    .font(.body)
-                if !idea.author.isEmpty {
-                    Text(idea.author)
+                    .font(.body.weight(.medium))
+                    .lineLimit(2)
+                if let subtitleLine {
+                    Text(subtitleLine)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                if !idea.reason.isEmpty {
-                    Text(idea.reason)
-                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                if showReason, !idea.reason.isEmpty {
+                    Text(idea.reason)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                } else if !idea.subjects.isEmpty {
+                    Text(idea.subjects.prefix(2).joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
             }
-            Spacer(minLength: 0)
-            if isSaved {
+            Spacer(minLength: 4)
+            if isOwned {
+                Text("In Library")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.green)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.green.opacity(0.14), in: Capsule())
+            } else if isSaved {
                 Image(systemName: "bookmark.fill")
                     .font(.caption)
                     .foregroundStyle(.blue)
@@ -662,40 +774,46 @@ private struct BrowseCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            IdeaCover(url: idea.coverURL)
-                .frame(width: 100, height: 150)
+            DiscoverCover(url: idea.coverURL)
+                .frame(width: 104, height: 156)
             Text(idea.title)
                 .font(.caption.weight(.medium))
                 .lineLimit(2)
-                .frame(width: 100, alignment: .leading)
+                .frame(width: 104, alignment: .leading)
             if !idea.author.isEmpty {
                 Text(idea.author)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .frame(width: 100, alignment: .leading)
+                    .frame(width: 104, alignment: .leading)
             }
         }
     }
 }
 
-private struct IdeaCover: View {
+private struct DiscoverCover: View {
     let url: URL?
 
     var body: some View {
-        AsyncImage(url: url) { phase in
-            switch phase {
-            case .success(let image):
-                image.resizable().scaledToFill()
-            case .empty:
-                Color.secondary.opacity(0.15)
-            case .failure(_):
-                Color.secondary.opacity(0.15)
-            @unknown default:
-                Color.secondary.opacity(0.15)
+        ZStack {
+            Color(white: 0.16)
+            if let url {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    default:
+                        Image(systemName: "book.closed.fill")
+                            .foregroundStyle(Color.white.opacity(0.5))
+                    }
+                }
+            } else {
+                Image(systemName: "book.closed.fill")
+                    .foregroundStyle(Color.white.opacity(0.5))
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 #endif
