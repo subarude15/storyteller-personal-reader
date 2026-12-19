@@ -55,6 +55,11 @@ public final class ReaderMessageRouter {
                     let msg = try decoder.decode(BookStructureReadyMessage.self, from: data)
                     bridge.sendSwiftBookStructureReady(msg)
 
+                case "BookLoadError":
+                    let data = try JSONSerialization.data(withJSONObject: body)
+                    let msg = try decoder.decode(BookLoadErrorMessage.self, from: data)
+                    bridge.sendSwiftBookLoadError(msg)
+
                 case "Relocated":
                     let data = try JSONSerialization.data(withJSONObject: body)
                     let msg = try decoder.decode(RelocatedMessage.self, from: data)

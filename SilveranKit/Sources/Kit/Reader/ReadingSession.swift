@@ -148,6 +148,7 @@ public final class ReadingSession {
     @ObservationIgnored public var onReadaloudAvailabilityChanged: ((Bool) -> Void)?
     @ObservationIgnored public var onViewStructureReady: (() async -> Void)?
     @ObservationIgnored public var onIncomingServerPosition: ((IncomingServerPosition) -> Void)?
+    @ObservationIgnored public var onPrepareError: ((Error) -> Void)?
 
     init(
         metadata: BookMetadata,
@@ -164,6 +165,7 @@ public final class ReadingSession {
     }
 
     public func prepare() {
+        lastPrepareError = nil
         debugLog("[ReadingSession] Book: \(metadata.title)")
         if category == .ebook {
             debugLog("[ReadingSession] No audio playback mode")
@@ -204,6 +206,7 @@ public final class ReadingSession {
             } catch {
                 debugLog("[ReadingSession] Failed to prepare EPUB: \(error)")
                 self.lastPrepareError = error
+                self.onPrepareError?(error)
             }
         }
 
@@ -785,6 +788,7 @@ public final class ReadingSession {
         onReadaloudAvailabilityChanged = nil
         onViewStructureReady = nil
         onIncomingServerPosition = nil
+        onPrepareError = nil
     }
 
     private func detachFromAudioSession() {

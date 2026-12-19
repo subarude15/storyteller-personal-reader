@@ -195,6 +195,7 @@ public struct iOSLibraryView: View {
         .fullScreenCover(item: PlayerPresenter.shared.cardItemBinding) { wrapper in
             NavigationStack {
                 playerView(for: wrapper.data)
+                    .id(wrapper.id)
             }
             .formatSwitchDiscrepancyDialog()
         }

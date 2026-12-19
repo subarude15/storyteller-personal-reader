@@ -1291,6 +1291,18 @@ public actor FilesystemActor {
             }
         }
 
+        if fileSizes.isEmpty {
+            try? fm.removeItem(at: extractedDir)
+            throw NSError(
+                domain: "FilesystemActor",
+                code: 7,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "EPUB archive produced no readable files: \(epubPath.lastPathComponent)"
+                ],
+            )
+        }
+
         let sizesURL = extractedDir.appendingPathComponent("_sizes.json")
         let sizesData = try JSONSerialization.data(withJSONObject: fileSizes)
         try sizesData.write(to: sizesURL)

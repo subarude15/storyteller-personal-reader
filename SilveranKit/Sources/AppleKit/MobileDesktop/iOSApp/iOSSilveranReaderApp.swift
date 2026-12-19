@@ -340,7 +340,7 @@ private struct iOSRootView: View {
             return InkAmpGeometryLifecycle.flow == "cover" ? InkAmpGeometryLifecycle.bookData : nil
         }
         #endif
-        return await LastOpenBookStore.loadPlayerBookData()
+        return await LastOpenBookStore.consumePlayerBookDataForRestore()
     }
 
     private func handleOpenURL(_ url: URL) {

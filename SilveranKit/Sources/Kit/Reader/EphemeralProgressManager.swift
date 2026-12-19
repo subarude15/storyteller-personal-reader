@@ -451,7 +451,12 @@ public final class EphemeralProgressManager {
                                 )
                             }
                         case .href:
-                            try await bridge.sendJsGoToHrefCommand(href: navLocator.href)
+                            if !navLocator.href.isEmpty {
+                                try await bridge.sendJsGoToHrefCommand(href: navLocator.href)
+                            } else {
+                                debugLog("[EPM] Empty locator href, navigating to start")
+                                try await bridge.sendJsGoToStartCommand()
+                            }
                             navigated = true
                     }
 
@@ -468,7 +473,7 @@ public final class EphemeralProgressManager {
                     )
                 } else {
                     debugLog("[EPM] No saved position, navigating to first page")
-                    try await bridge.sendJsGoRightCommand()
+                    try await bridge.sendJsGoToStartCommand()
                 }
 
                 self.formatSwitchHandoff = nil

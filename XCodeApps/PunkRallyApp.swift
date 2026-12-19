@@ -40,6 +40,11 @@ public struct PunkRallyTabView: View {
             .inkAmpAppThemed()
             .modifier(PunkRallyShellToastModifier(showToast: { showShellToast($0) }))
             .modifier(
+                PunkRallyPendingBookLinkModifier(
+                    onSelectLibrary: { selectedTab = .library }
+                )
+            )
+            .modifier(
                 PunkRallyPodcastBridgeModifier(
                     playPodcast: { playPodcast(from: $0) },
                     recordRecent: { recordPodcastRecent(from: $0) }
@@ -168,6 +173,9 @@ public struct PunkRallyTabView: View {
                 selectedTab = .shelf
             }
             .onReceive(NotificationCenter.default.publisher(for: .silveranShowLibrary)) { _ in
+                if PlayerPresenter.shared.card != nil {
+                    PlayerPresenter.shared.dismissCard()
+                }
                 selectedTab = .library
             }
             .onReceive(NotificationCenter.default.publisher(for: .punkRallyShowStats)) { _ in
@@ -353,12 +361,14 @@ public struct PunkRallyTabView: View {
                                 for: wrapper.data,
                                 onFailure: { showShellToast("Can't open yet · try again") }
                             )
+                            .id(wrapper.id)
                         }
                         #else
                         PunkRallyPlayerHost.playerView(
                             for: wrapper.data,
                             onFailure: { showShellToast("Can't open yet · try again") }
                         )
+                        .id(wrapper.id)
                         #endif
                     }
                     .formatSwitchDiscrepancyDialog()
@@ -1531,10 +1541,11 @@ private struct HomeTabView: View {
                 return
             }
         }
-        if PlayerPresenter.shared.card != nil {
-            return
+        if let continueItem = mixedQueue.continueItem {
+            await openMixedItem(continueItem)
+        } else if PlayerPresenter.shared.card != nil {
+            PlayerPresenter.shared.revealControls()
         }
-        await openMixedItem(mixedQueue.continueItem)
     }
 
     /// Queue id from the widget snapshot, then the same stores Home mixes.
@@ -1983,6 +1994,50 @@ private struct PunkRallyPodcastBridgeModifier: ViewModifier {
                     }
                 }
             }
+    }
+}
+
+/// Handles `silveran://book/...` deep links (e.g. from the Library widget or Explore)
+/// inside the five-tab shell, replacing any active player card or dismissing back to Library.
+private struct PunkRallyPendingBookLinkModifier: ViewModifier {
+    @Environment(MediaViewModel.self) private var mediaViewModel: MediaViewModel?
+    let onSelectLibrary: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: mediaViewModel?.pendingOpenBookID) { _, _ in
+                openPendingBookIfReady()
+            }
+            .onChange(of: mediaViewModel?.library.bookMetaData.count) { _, _ in
+                openPendingBookIfReady()
+            }
+            .task {
+                openPendingBookIfReady()
+            }
+    }
+
+    @MainActor
+    private func openPendingBookIfReady() {
+        guard let vm = mediaViewModel,
+            let target = vm.pendingOpenBookID,
+            !vm.library.bookMetaData.isEmpty
+        else { return }
+        vm.pendingOpenBookID = nil
+
+        guard let book = vm.library.bookMetaData.first(where: { $0.id == target }) else {
+            return
+        }
+        guard let category = vm.preferredDownloadedCategory(for: book) else {
+            if PlayerPresenter.shared.card != nil {
+                PlayerPresenter.shared.dismissCard()
+            }
+            onSelectLibrary()
+            return
+        }
+        Task { @MainActor in
+            let data = await vm.makePlayerBookDataLoadingCovers(for: book, category: category)
+            PlayerPresenter.shared.present(data)
+        }
     }
 }
 

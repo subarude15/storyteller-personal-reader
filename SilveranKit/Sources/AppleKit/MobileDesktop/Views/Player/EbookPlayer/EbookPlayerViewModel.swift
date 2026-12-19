@@ -150,6 +150,10 @@ class EbookPlayerViewModel {
     var showCustomizePopover = false
     var commsBridge: ReaderCommsBridge? = nil
     var playbackProgressMessage: Any? = nil
+    var hasRenderedPage = false
+    var loadErrorMessage: String? = nil
+    var webViewReloadID = UUID()
+    @ObservationIgnored private var renderWatchdogTask: Task<Void, Never>? = nil
 
     var chapterProgressBinding: Binding<Double> {
         Binding(
@@ -440,6 +444,12 @@ class EbookPlayerViewModel {
 
     func handleToggleOverlay() {
         #if os(iOS)
+        // Never allow hiding the top bar (and its Back button) while an error is shown
+        // or before the ebook has finished preparing/rendering.
+        if loadErrorMessage != nil || (!hasRenderedPage && extractedEbookPath == nil) {
+            revealOverlay()
+            return
+        }
         sendChrome(.centerTap(alwaysShowMiniPlayer: settingsVM.alwaysShowMiniPlayer))
         debugLog(
             "[EbookPlayerViewModel] Center tap - top: \(isTopBarVisible), bottom: \(isReadingBarVisible)"
@@ -539,7 +549,90 @@ class EbookPlayerViewModel {
             }
         }
     }
+
+    func clearPersistedRestoreRouteIfMatching() {
+        guard let bookData else { return }
+        LastOpenBookStore.clearIfMatching(
+            bookId: bookData.metadata.id,
+            category: bookData.category,
+        )
+    }
     #endif
+
+    func revealOverlay() {
+        #if os(iOS)
+        sendChrome(.reveal)
+        Task {
+            try? await commsBridge?.sendJsClearNonTextSelection()
+        }
+        #endif
+    }
+
+    func handleUnhandledWebViewTap() {
+        #if os(iOS)
+        if !isTopBarVisible {
+            debugLog("[EbookPlayerViewModel] Unhandled WebView tap while controls hidden — revealing overlay")
+            revealOverlay()
+        } else {
+            Task {
+                try? await commsBridge?.sendJsClearNonTextSelection()
+            }
+        }
+        #endif
+    }
+
+    func handlePageRendered() {
+        renderWatchdogTask?.cancel()
+        renderWatchdogTask = nil
+        loadErrorMessage = nil
+        guard !hasRenderedPage else { return }
+        hasRenderedPage = true
+        #if os(iOS)
+        if let bookData, bookData.resolvedAudiobookID == nil {
+            Task { await LastOpenBookStore.save(bookData: bookData) }
+        }
+        #endif
+    }
+
+    func handleLoadError(_ message: String) {
+        renderWatchdogTask?.cancel()
+        renderWatchdogTask = nil
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        loadErrorMessage = trimmed.isEmpty ? "This book could not be opened." : trimmed
+        #if os(iOS)
+        sendChrome(.reveal)
+        clearPersistedRestoreRouteIfMatching()
+        #endif
+    }
+
+    func retryLoad() {
+        renderWatchdogTask?.cancel()
+        renderWatchdogTask = nil
+        hasRenderedPage = false
+        loadErrorMessage = nil
+        webViewReloadID = UUID()
+        if let session, session.extractedEbookPath == nil || session.lastPrepareError != nil {
+            session.prepare()
+        }
+        startRenderWatchdog()
+    }
+
+    private func startRenderWatchdog() {
+        renderWatchdogTask?.cancel()
+        renderWatchdogTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(8))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            guard !self.hasRenderedPage, self.loadErrorMessage == nil, !self.isComicBook else {
+                return
+            }
+            debugLog("[EbookPlayerViewModel] Render watchdog expired without a rendered page")
+            self.handleLoadError("This ebook opened to a blank page and didn't finish loading.")
+        }
+    }
 
     func handleNextSentence() {
         mediaOverlayManager?.nextSentence()
@@ -685,6 +778,9 @@ class EbookPlayerViewModel {
     }
 
     func handleOnAppear() {
+        hasRenderedPage = false
+        loadErrorMessage = nil
+
         #if os(iOS)
         recoveryManager = WebViewRecoveryManager(viewModel: self)
         // Re-arm the idle window cancelled by a previous disappear.
@@ -701,12 +797,18 @@ class EbookPlayerViewModel {
             self.session = session
             configureSessionHooks(session)
             session.prepare()
+            startRenderWatchdog()
+        } else {
+            handleLoadError("No book data was provided.")
         }
     }
 
     private func configureSessionHooks(_ session: ReadingSession) {
         session.onComicPrepared = { [weak self] url in
             self?.prepareComicPages(from: url)
+        }
+        session.onPrepareError = { [weak self] error in
+            self?.handleLoadError(error.localizedDescription)
         }
         session.onUserNavigation = { [weak self] in
             guard let self else { return }
@@ -767,6 +869,10 @@ class EbookPlayerViewModel {
     private func prepareComicPages(from extractedDirectory: URL) {
         let urls = Self.comicImageURLs(in: extractedDirectory)
         comicPageURLs = urls
+        if urls.isEmpty {
+            handleLoadError("This comic contains no readable pages.")
+            return
+        }
         comicBookStructure = urls.enumerated().map { index, url in
             SectionInfo(
                 index: index,
@@ -793,6 +899,7 @@ class EbookPlayerViewModel {
         manager.handleNativeBookStructureReady(pageCount: urls.count)
         comicProgressManager = manager
         session?.clearPinnedFormatSwitchHandoff()
+        handlePageRendered()
 
         Task { @MainActor in
             let syncInterval = await SettingsActor.shared.config.sync.progressSyncIntervalSeconds
@@ -853,6 +960,8 @@ class EbookPlayerViewModel {
         chrome.invalidate()
         #endif
 
+        renderWatchdogTask?.cancel()
+        renderWatchdogTask = nil
         session?.removeIncomingPositionObserver()
 
         guard let policy else {
@@ -873,6 +982,9 @@ class EbookPlayerViewModel {
             case .active:
                 #if os(iOS)
                 sendChrome(.setForeground(true))
+                if !hasRenderedPage || loadErrorMessage != nil {
+                    revealOverlay()
+                }
                 #endif
                 Task { @MainActor in
                     await progressManager?.handleResume()
@@ -979,6 +1091,19 @@ class EbookPlayerViewModel {
         }
         #endif
 
+        bridge.onRelocatedObserved = { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                self.handlePageRendered()
+            }
+        }
+
+        bridge.onBookLoadError = { [weak self] message in
+            guard let self else { return }
+            Task { @MainActor in
+                self.handleLoadError(message.message)
+            }
+        }
         bridge.onTextSelected = { [weak self] message in
             guard let self else { return }
             Task { @MainActor in

@@ -258,10 +258,13 @@ public enum PunkRallyPlayerHost {
         onFailure: @escaping () -> Void
     ) -> some View {
         if !Self.isOpenable(bookData) {
-            // Path missing / not on disk: surface the failure toast immediately
-            // instead of presenting an empty player.
+            // Path missing / not on disk: surface the failure toast and dismiss
+            // instead of leaving the user trapped on an empty fullScreenCover.
             Color.clear
-                .onAppear { onFailure() }
+                .onAppear {
+                    onFailure()
+                    PlayerPresenter.shared.dismissCard()
+                }
         } else {
             switch bookData.category {
                 case .audio:
