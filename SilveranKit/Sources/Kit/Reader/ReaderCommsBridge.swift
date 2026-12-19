@@ -15,8 +15,15 @@ public final class ReaderCommsBridge {
     /// Notifies when book structure (TOC) is ready
     public var onBookStructureReady: ((BookStructureReadyMessage) -> Void)?
 
+    /// Notifies when JS fails to open or parse the EPUB
+    public var onBookLoadError: ((BookLoadErrorMessage) -> Void)?
+
     /// Notifies when relocate event occurs (page turn, navigation, etc.)
     public var onRelocated: ((RelocatedMessage) -> Void)?
+
+    /// Secondary relocate observer for UI health / render confirmation without
+    /// displacing EphemeralProgressManager's primary handler.
+    public var onRelocatedObserved: ((RelocatedMessage) -> Void)?
 
     /// Notifies when user swipe gesture flips a page (iOS touch swipe detected by JS)
     public var onPageFlipped: ((PageFlippedMessage) -> Void)?
@@ -84,6 +91,12 @@ public final class ReaderCommsBridge {
         onBookStructureReady?(message)
     }
 
+    /// JS reported a fatal error while opening or parsing the book
+    public func sendSwiftBookLoadError(_ message: BookLoadErrorMessage) {
+        debugLog("[ReaderCommsBridge] sendSwiftBookLoadError - \(message.message)")
+        onBookLoadError?(message)
+    }
+
     /// JS is sending Swift a Relocated event when user navigates, page turns, resizes, etc.
     public func sendSwiftRelocated(_ message: RelocatedMessage) {
         debugLog("[ReaderCommsBridge] sendSwiftRelocated")
@@ -96,6 +109,7 @@ public final class ReaderCommsBridge {
             "[ReaderCommsBridge]   fraction: \(message.fraction?.description ?? "nil"), chapterFraction: \(message.chapterFraction?.description ?? "nil")"
         )
         onRelocated?(message)
+        onRelocatedObserved?(message)
     }
 
     /// JS detected a user swipe that flipped the page
@@ -145,6 +159,27 @@ public final class ReaderCommsBridge {
         onElementVisibility?(message)
     }
 
+    /// Swift commands JS to open the start of the book (first linear section)
+    public func sendJsGoToStartCommand() async throws {
+        guard let js else {
+            throw ReaderCommsBridgeError.jsNotAvailable
+        }
+
+        debugLog("[ReaderCommsBridge] sendJsGoToStartCommand()")
+        _ = try await js.evaluate(
+            "window.foliateManager.goToStart ? window.foliateManager.goToStart() : window.foliateManager.goRight()"
+        )
+    }
+
+    /// Clears any accidental empty/non-text selection (e.g., blank page or full-page element)
+    public func sendJsClearNonTextSelection() async throws {
+        guard let js else {
+            throw ReaderCommsBridgeError.jsNotAvailable
+        }
+
+        _ = try await js.evaluate("window.foliateManager?.clearNonTextSelection?.()")
+    }
+
     public func sendJsGoLeftCommand() async throws {
         guard let js else {
             throw ReaderCommsBridgeError.jsNotAvailable
@@ -170,7 +205,9 @@ public final class ReaderCommsBridge {
             throw ReaderCommsBridgeError.jsNotAvailable
         }
 
-        let escapedHref = href.replacingOccurrences(of: "'", with: "\\'")
+        let escapedHref = href
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
         debugLog("[ReaderCommsBridge] sendJsGoToHrefCommand(href: \(href))")
         _ = try await js.evaluate("window.foliateManager.goTo('\(escapedHref)')")
     }

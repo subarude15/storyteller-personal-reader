@@ -31,8 +31,15 @@ public final class PlayerPresenter {
         )
     }
 
+    public func revealControls() {
+        NotificationCenter.default.post(name: .silveranRevealReaderControls, object: nil)
+    }
+
     public func present(_ data: PlayerBookData) {
         if let current = card, current.data == data {
+            // Re-opening the currently active book (e.g. from a widget or shortcut)
+            // should always make the controls and Back button reachable.
+            revealControls()
             return
         }
         debugLog(
@@ -52,7 +59,10 @@ public final class PlayerPresenter {
             mediaID: "\(data.metadata.id)",
             mediaTitle: data.metadata.title
         )
-        if !isExplore {
+        // Audiobooks persist immediately; ebooks/readalouds persist once
+        // EbookPlayerViewModel confirms the first page rendered so broken books
+        // never trap future app launches in an auto-restore loop.
+        if !isExplore && data.category == .audio {
             Task { await LastOpenBookStore.save(bookData: data) }
         }
         if !replacingCard {

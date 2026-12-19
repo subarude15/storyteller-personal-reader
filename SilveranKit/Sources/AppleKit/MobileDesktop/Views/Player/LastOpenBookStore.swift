@@ -99,6 +99,15 @@ public enum LastOpenBookStore {
         )
     }
 
+    /// Loads the saved route for cold-launch auto-restore and clears the stored route
+    /// immediately so a crashing or blank-rendering book cannot trap subsequent launches.
+    /// Working books re-save once they confirm a healthy render (or immediately for audio).
+    public static func consumePlayerBookDataForRestore() async -> PlayerBookData? {
+        let data = await loadPlayerBookData()
+        clear()
+        return data
+    }
+
     private static func loadCachedCover(bookID: BookID, audio: Bool) async -> Image? {
         guard let data = await BookServiceActor.shared.cachedCoverData(for: bookID, audio: audio),
             let uiImage = UIImage(data: data)
@@ -117,7 +126,7 @@ public enum LastOpenBookStore {
         clear()
     }
 
-    static func clear() {
+    public static func clear() {
         debugLog("[LastOpenBookStore] clear")
         UserDefaults.standard.removeObject(forKey: key)
     }

@@ -328,7 +328,7 @@ public final class EphemeralProgressManager {
                             }
                         } else {
                             debugLog("[EPM] Audio locator has no totalProgression, going to start")
-                            try await bridge.sendJsGoRightCommand()
+                            try await bridge.sendJsGoToStartCommand()
                         }
                         return
                     }
@@ -386,13 +386,16 @@ public final class EphemeralProgressManager {
                             )
                             await mom.handleSeekEvent(sectionIndex: smilSection, anchor: anchor)
                         }
-                    } else {
+                    } else if !locator.href.isEmpty {
                         debugLog("[EPM] Fallback to href: \(locator.href)")
                         try await bridge.sendJsGoToHrefCommand(href: locator.href)
+                    } else {
+                        debugLog("[EPM] Empty locator href, navigating to start")
+                        try await bridge.sendJsGoToStartCommand()
                     }
                 } else {
                     debugLog("[EPM] No saved position, navigating to first page")
-                    try await bridge.sendJsGoRightCommand()
+                    try await bridge.sendJsGoToStartCommand()
                 }
             } catch {
                 debugLog("[EPM] Failed to perform initial seek: \(error)")
