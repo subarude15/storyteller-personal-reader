@@ -10,6 +10,9 @@
 //  SPDX-License-Identifier: AGPL-3.0-only
 
 import SwiftUI
+#if os(iOS)
+import SilveranAppleKit
+#endif
 
 /// Stats tab — reading/listening time, streak, finished count, average session.
 struct StatsView: View {
@@ -17,6 +20,8 @@ struct StatsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var tracker = SessionTracker.shared
     @State private var sync = StatsSyncCoordinator.shared
+    @State private var physicalStore = PhysicalBookStore.shared
+    @State private var physicalSync = PhysicalBookSyncCoordinator.shared
     @State private var motivation = ReadingMotivationStore.shared
     @State private var weekOffset = 0
     @State private var tick = 0
@@ -29,6 +34,8 @@ struct StatsView: View {
     var body: some View {
         let _ = tracker.revision
         let _ = sync.revision
+        let _ = physicalStore.revision
+        let _ = physicalSync.revision
         let _ = tick
         NavigationStack {
             ScrollView {
@@ -40,6 +47,7 @@ struct StatsView: View {
                     Text("Streaks use local calendar days with recorded activity; the current streak can carry through yesterday until today's activity is recorded.")
                         .font(.caption)
                         .foregroundStyle(chrome.textFaint)
+                    physicalBooksCard
                     weekChart
                     weeklyReceiptCard
                     syncFooter
@@ -50,6 +58,16 @@ struct StatsView: View {
             .background(chrome.bg)
             .navigationTitle("Stats")
             .toolbar {
+                #if os(iOS)
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        NotificationCenter.default.post(name: .punkRallyOpenPhysicalLog, object: nil)
+                    } label: {
+                        Label("Log print", systemImage: "book.pages")
+                    }
+                    .accessibilityLabel("Log physical book reading")
+                }
+                #endif
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showMotivationSettings = true
@@ -66,11 +84,13 @@ struct StatsView: View {
         .task {
             tracker.pruneOldSessions()
             await sync.syncNow(reason: "statsAppear")
+            await physicalSync.syncNow(reason: "statsAppear")
             await motivation.refreshNotifications()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await sync.syncNow(reason: "foreground") }
+                Task { await physicalSync.syncNow(reason: "foreground") }
                 Task { await motivation.refreshNotifications() }
             }
         }
@@ -78,6 +98,111 @@ struct StatsView: View {
             // Live active-session seconds — revision may be unchanged while elapsed grows.
             tick &+= 1
         }
+    }
+
+    private var physicalBooksCard: some View {
+        let readingCount = physicalStore.readingBooks.count
+        let overall = physicalStore.overallPaceSummary
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                HStack(spacing: 6) {
+                    #if os(iOS)
+                    KindBadgeView(kind: .print, scheme: colorScheme)
+                    #endif
+                    Text("Physical books")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(chrome.text)
+                }
+                Spacer()
+                #if os(iOS)
+                Button("Print shelf") {
+                    NotificationCenter.default.post(name: .punkRallyShowPrintBooks, object: nil)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(PunkRallyTheme.Accent.primary)
+                #endif
+            }
+
+            if physicalStore.activeBooks.isEmpty {
+                Text("Log physical books you read at home — your sessions count toward streaks, daily reading goals, and weekly stats.")
+                    .font(.caption)
+                    .foregroundStyle(chrome.textMuted)
+            } else {
+                HStack(spacing: 10) {
+                    physicalMetricCell(value: "\(readingCount)", label: "Reading")
+                    physicalMetricCell(
+                        value: overall.totalPagesRead > 0 ? "\(overall.totalPagesRead)" : "–",
+                        label: "Pages"
+                    )
+                    physicalMetricCell(
+                        value: overall.pagesPerHour.map { "\(Int($0.rounded()))/hr" } ?? "–",
+                        label: "Avg pace"
+                    )
+                }
+            }
+
+            #if os(iOS)
+            HStack(spacing: 10) {
+                Button {
+                    NotificationCenter.default.post(
+                        name: .punkRallyOpenPhysicalLog,
+                        object: nil,
+                        userInfo: ["mode": "timer"]
+                    )
+                } label: {
+                    Label("Start Timer", systemImage: "timer")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(PunkRallyTheme.Accent.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    NotificationCenter.default.post(
+                        name: .punkRallyOpenPhysicalLog,
+                        object: nil,
+                        userInfo: ["mode": "manual"]
+                    )
+                } label: {
+                    Label("Log Time", systemImage: "plus.circle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(chrome.text)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(chrome.surface2)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+            }
+            #endif
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(PunkRallyTheme.Metric.cardPadding)
+        .background(chrome.surface)
+        .clipShape(RoundedRectangle(cornerRadius: PunkRallyTheme.Metric.buttonCornerRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: PunkRallyTheme.Metric.buttonCornerRadius)
+                .stroke(chrome.border, lineWidth: 1)
+        )
+    }
+
+    private func physicalMetricCell(value: String, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(chrome.text)
+                .monospacedDigit()
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(chrome.textMuted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(chrome.surface2)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private var dailyGoalsCard: some View {
@@ -426,7 +551,11 @@ struct StatsView: View {
         let canRetry = sync.status != .syncing
         return Button {
             guard canRetry else { return }
-            Task { await sync.syncNow(reason: "footerRetry") }
+            Task {
+                async let stats: Void = sync.syncNow(reason: "footerRetry")
+                async let physical: Void = physicalSync.syncNow(reason: "footerRetry")
+                _ = await (stats, physical)
+            }
         } label: {
             VStack(spacing: 6) {
                 HStack(spacing: 8) {
