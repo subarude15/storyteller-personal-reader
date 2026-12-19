@@ -1,0 +1,7 @@
+{
+  "platform": "macos",
+  "macos": {
+    "xcode": "26.6"
+  },
+  "install": "[ ! -d '/agent/repos/storyteller-personal-reader' ] || cd '/agent/repos/storyteller-personal-reader' || exit $?\nexport PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\ngit submodule update --init --recursive\nbrew install xcodegen xcbeautify\nchmod +x scripts/stamp-build scripts/genxproj && ./scripts/stamp-build && ./scripts/genxproj"
+}
