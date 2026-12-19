@@ -293,7 +293,7 @@ struct AddPhysicalBookSheet: View {
                 .padding(.vertical, 4)
             }
 
-            Section("Book details") {
+            Section {
                 TextField("Title", text: $titleText)
                 TextField("Author(s)", text: $authorsText)
                 HStack {
@@ -317,6 +317,8 @@ struct AddPhysicalBookSheet: View {
                         Text(item.fullLabel).tag(item)
                     }
                 }
+            } header: {
+                Text("Book details")
             } footer: {
                 Text("Editions vary — adjust the total page count to match your copy so progress and pace estimates stay accurate.")
             }

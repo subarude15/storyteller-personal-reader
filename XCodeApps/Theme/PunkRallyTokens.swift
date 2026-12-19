@@ -93,7 +93,7 @@ public enum PunkRallyTheme {
     }
 
     /// Kind badge styling definitions
-    public enum KindBadgeType: String, CaseIterable {
+    public enum KindBadgeType: String, CaseIterable, Sendable {
         case ebook = "READ"
         case audiobook = "LISTEN"
         case readaloud = "SYNC"
