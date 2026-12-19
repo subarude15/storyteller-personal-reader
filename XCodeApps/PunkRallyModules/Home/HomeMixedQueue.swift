@@ -10,10 +10,11 @@ import Foundation
 import SilveranAppleKit
 import SilveranKit
 
-/// A single Home Continue / Up next row (book or podcast).
+/// A single Home Continue / Up next row (book, podcast, or physical book).
 public enum HomeMixedItem: Identifiable, Equatable, Sendable {
     case book(BookMetadata, lastTouched: Date, progress: Double, badge: PunkRallyTheme.KindBadgeType)
     case podcast(PodcastRecentEntry)
+    case physical(PhysicalBookRecord)
 
     public var id: String {
         switch self {
@@ -21,6 +22,8 @@ public enum HomeMixedItem: Identifiable, Equatable, Sendable {
                 return "book:\(book.id.sourceID)/\(book.id.uuid)"
             case .podcast(let entry):
                 return "pod:\(entry.episodeID)"
+            case .physical(let book):
+                return "physical:\(book.id.uuidString)"
         }
     }
 
@@ -28,6 +31,7 @@ public enum HomeMixedItem: Identifiable, Equatable, Sendable {
         switch self {
             case .book(_, let date, _, _): return date
             case .podcast(let entry): return entry.lastTouched
+            case .physical(let book): return book.lastReadAt ?? book.updatedAt
         }
     }
 
@@ -35,6 +39,7 @@ public enum HomeMixedItem: Identifiable, Equatable, Sendable {
         switch self {
             case .book(let book, _, _, _): return book.title
             case .podcast(let entry): return entry.title
+            case .physical(let book): return book.title
         }
     }
 
@@ -44,6 +49,8 @@ public enum HomeMixedItem: Identifiable, Equatable, Sendable {
                 return book.authors?.first?.name
             case .podcast(let entry):
                 return entry.showTitle
+            case .physical(let book):
+                return book.authorLine
         }
     }
 
@@ -51,15 +58,16 @@ public enum HomeMixedItem: Identifiable, Equatable, Sendable {
         switch self {
             case .book(_, _, let progress, _): return progress
             case .podcast(let entry): return entry.progress
+            case .physical(let book): return book.progressFraction
         }
     }
 
-    /// Known audio/podcast duration; ebooks never expose an invented time estimate.
+    /// Known audio/podcast duration; ebooks and physical books never expose an invented audio duration.
     public var durationSeconds: TimeInterval? {
         switch self {
             case .book(let book, _, _, let badge):
                 switch badge {
-                    case .ebook, .podcast: return nil
+                    case .ebook, .podcast, .print: return nil
                     case .audiobook, .readaloud:
                         guard let duration = book.durationValue,
                             duration.isFinite,
@@ -73,17 +81,25 @@ public enum HomeMixedItem: Identifiable, Equatable, Sendable {
                     duration > 0
                 else { return nil }
                 return duration
+            case .physical:
+                return nil
         }
     }
 
     public var finishabilityLabel: String? {
-        PlaybackFinishabilityCopy.label(progress: progress, durationSeconds: durationSeconds)
+        switch self {
+            case .physical(let book):
+                return book.progressCaption
+            case .book, .podcast:
+                return PlaybackFinishabilityCopy.label(progress: progress, durationSeconds: durationSeconds)
+        }
     }
 
     public var badge: PunkRallyTheme.KindBadgeType {
         switch self {
             case .book(_, _, _, let badge): return badge
             case .podcast: return .podcast
+            case .physical: return .print
         }
     }
 
@@ -111,6 +127,7 @@ public enum HomeMixedQueue {
         podcastRecents: [PodcastRecentEntry],
         podcastDownloads: [PodcastDownloadRecord],
         bookLocalTouches: [BookID: Date] = [:],
+        physicalBooks: [PhysicalBookRecord] = [],
         upNextLimit: Int = 5
     ) -> (continueItem: HomeMixedItem?, upNext: [HomeMixedItem]) {
         var items: [HomeMixedItem] = []
@@ -140,6 +157,10 @@ public enum HomeMixedQueue {
                     badge: badge(for: book, preferred: preferredCategory(book))
                 )
             )
+        }
+
+        for physical in physicalBooks where !physical.isDeleted && physical.status == .reading {
+            items.append(.physical(physical))
         }
 
         var seenPodcasts = Set<String>()

@@ -72,32 +72,51 @@ public struct InkampStatsSyncDocument: Codable, Equatable, Sendable {
     public var updatedAt: Date
     public var sessions: [InkampStatsSessionRecord]
     public var finished: [InkampStatsFinishedRecord]
+    /// Tombstones for explicitly deleted mistaken sessions so remote sync never resurrects them.
+    public var deletedSessionIDs: [UUID]
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion, updatedAt, sessions, finished, deletedSessionIDs
+    }
 
     public init(
         schemaVersion: Int = InkampStatsSyncDocument.schemaVersion,
         updatedAt: Date = Date(),
         sessions: [InkampStatsSessionRecord] = [],
-        finished: [InkampStatsFinishedRecord] = []
+        finished: [InkampStatsFinishedRecord] = [],
+        deletedSessionIDs: [UUID] = []
     ) {
         self.schemaVersion = schemaVersion
         self.updatedAt = updatedAt
         self.sessions = sessions
         self.finished = finished
+        self.deletedSessionIDs = deletedSessionIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        sessions = try container.decode([InkampStatsSessionRecord].self, forKey: .sessions)
+        finished = try container.decode([InkampStatsFinishedRecord].self, forKey: .finished)
+        deletedSessionIDs =
+            try container.decodeIfPresent([UUID].self, forKey: .deletedSessionIDs) ?? []
     }
 }
 
 /// Pure merge helpers — unit-tested without UI / network.
 public enum StatsSyncMerge {
-    /// Last-write-wins per session `id` (by `endedAt`). Union never drops a side's unique sessions.
+    /// Last-write-wins per session `id` (by `endedAt`), honoring tombstones for deleted sessions.
     public static func mergeSessions(
         local: [InkampStatsSessionRecord],
-        remote: [InkampStatsSessionRecord]
+        remote: [InkampStatsSessionRecord],
+        deletedIDs: Set<UUID> = []
     ) -> [InkampStatsSessionRecord] {
         var byID: [UUID: InkampStatsSessionRecord] = [:]
-        for session in local {
+        for session in local where !deletedIDs.contains(session.id) {
             byID[session.id] = session
         }
-        for session in remote {
+        for session in remote where !deletedIDs.contains(session.id) {
             if let existing = byID[session.id] {
                 if session.endedAt > existing.endedAt
                     || (session.endedAt == existing.endedAt
@@ -137,10 +156,16 @@ public enum StatsSyncMerge {
         local: InkampStatsSyncDocument,
         remote: InkampStatsSyncDocument
     ) -> InkampStatsSyncDocument {
-        InkampStatsSyncDocument(
+        let deleted = Set(local.deletedSessionIDs).union(remote.deletedSessionIDs)
+        return InkampStatsSyncDocument(
             updatedAt: max(max(local.updatedAt, remote.updatedAt), Date()),
-            sessions: mergeSessions(local: local.sessions, remote: remote.sessions),
-            finished: mergeFinished(local: local.finished, remote: remote.finished)
+            sessions: mergeSessions(
+                local: local.sessions,
+                remote: remote.sessions,
+                deletedIDs: deleted
+            ),
+            finished: mergeFinished(local: local.finished, remote: remote.finished),
+            deletedSessionIDs: deleted.sorted { $0.uuidString < $1.uuidString }
         )
     }
 

@@ -65,11 +65,12 @@ public enum PunkRallyTheme {
     }
 
     /// Kind badge styling definitions
-    public enum KindBadgeType: String, CaseIterable {
+    public enum KindBadgeType: String, CaseIterable, Sendable {
         case ebook = "READ"
         case audiobook = "LISTEN"
         case readaloud = "SYNC"
         case podcast = "POD"
+        case print = "PRINT"
 
         public func backgroundColor(scheme: ColorScheme) -> Color {
             backgroundColor(theme: InkAmpAppTheme.resolve(for: scheme))
@@ -91,6 +92,10 @@ public enum PunkRallyTheme {
                 return theme.isDark
                     ? Color.white.opacity(0.08)
                     : theme.secondaryAccent.opacity(0.16)
+            case .print:
+                return theme.isDark
+                    ? Color(red: 0.094, green: 0.165, blue: 0.129)
+                    : Color(red: 0.882, green: 0.945, blue: 0.906)
             }
         }
 
@@ -108,6 +113,10 @@ public enum PunkRallyTheme {
                 return theme.isDark ? theme.secondaryAccent : theme.accent
             case .podcast:
                 return theme.secondaryText
+            case .print:
+                return theme.isDark
+                    ? Accent.success
+                    : Color(red: 0.125, green: 0.439, blue: 0.278)
             }
         }
     }

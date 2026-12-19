@@ -19,6 +19,12 @@ import SilveranAppleKit
 import SilveranAppleWidgets
 import SilveranKit
 
+private struct PhysicalLogSheetRequest: Identifiable {
+    let id = UUID()
+    let bookID: UUID?
+    let mode: PhysicalLogReadingSheet.Mode?
+}
+
 /// ink+amp five-tab shell. Library/Shelf reuse Silveran's own views when
 /// MediaViewModel is available in the environment (SilveranReaderApp injects it);
 /// otherwise show ink+amp placeholders so the shell always builds standalone.
@@ -32,6 +38,7 @@ public struct PunkRallyTabView: View {
     @State private var pendingPodcastPlayTask: Task<Void, Never>?
     @State private var podcastPresenter = PodcastPlayerPresenter.shared
     @State private var moreTabBadge = 0
+    @State private var physicalLogRequest: PhysicalLogSheetRequest?
 
     public init() {}
 
@@ -82,6 +89,12 @@ public struct PunkRallyTabView: View {
                 }
             }
             .coverTintEnvironment()
+            .sheet(item: $physicalLogRequest) { request in
+                PhysicalLogReadingSheet(
+                    initialBookID: request.bookID,
+                    initialMode: request.mode
+                )
+            }
     }
 
     /// Five-tab host only — kept separate so `rootShell` type-checks.
@@ -89,12 +102,14 @@ public struct PunkRallyTabView: View {
     private var primaryTabView: some View {
         TabView(selection: $selectedTab) {
             HomeTabView()
+                .punkRallyPhysicalTimerInset()
                 .tabItem {
                     Label(InkAmpPrimaryTab.home.title, systemImage: InkAmpPrimaryTab.home.systemImage)
                 }
                 .tag(InkAmpPrimaryTab.home)
 
             LibraryTabView()
+                .punkRallyPhysicalTimerInset()
                 .punkRallyMiniPlayerInset()
                 .tabItem {
                     Label(InkAmpPrimaryTab.library.title, systemImage: InkAmpPrimaryTab.library.systemImage)
@@ -102,6 +117,7 @@ public struct PunkRallyTabView: View {
                 .tag(InkAmpPrimaryTab.library)
 
             ShelfTabView()
+                .punkRallyPhysicalTimerInset()
                 .punkRallyMiniPlayerInset()
                 .tabItem {
                     Label(InkAmpPrimaryTab.shelf.title, systemImage: InkAmpPrimaryTab.shelf.systemImage)
@@ -109,6 +125,7 @@ public struct PunkRallyTabView: View {
                 .tag(InkAmpPrimaryTab.shelf)
 
             PodcastsHomeView()
+                .punkRallyPhysicalTimerInset()
                 .punkRallyMiniPlayerInset()
                 .tabItem {
                     Label(InkAmpPrimaryTab.podcasts.title, systemImage: InkAmpPrimaryTab.podcasts.systemImage)
@@ -116,6 +133,7 @@ public struct PunkRallyTabView: View {
                 .tag(InkAmpPrimaryTab.podcasts)
 
             MoreTabView(path: $morePath, showSettings: $showSettings)
+                .punkRallyPhysicalTimerInset()
                 .tabItem {
                     Label(InkAmpPrimaryTab.more.title, systemImage: InkAmpPrimaryTab.more.systemImage)
                 }
@@ -178,6 +196,33 @@ public struct PunkRallyTabView: View {
                 }
                 selectedTab = .library
             }
+            .onReceive(NotificationCenter.default.publisher(for: .punkRallyShowPrintBooks)) { note in
+                let alreadyForwarded = (note.userInfo?["forwarded"] as? Bool) ?? false
+                let wasLibrary = selectedTab == .library
+                selectedTab = .library
+                if !wasLibrary && !alreadyForwarded {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(120))
+                        NotificationCenter.default.post(
+                            name: .punkRallyShowPrintBooks,
+                            object: nil,
+                            userInfo: ["forwarded": true]
+                        )
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .punkRallyOpenPhysicalLog)) { note in
+                let bookID = note.userInfo?["bookID"] as? UUID
+                let modeRaw = note.userInfo?["mode"] as? String
+                let mode: PhysicalLogReadingSheet.Mode? = {
+                    switch modeRaw {
+                        case "timer": return .timer
+                        case "manual": return .manual
+                        default: return nil
+                    }
+                }()
+                physicalLogRequest = PhysicalLogSheetRequest(bookID: bookID, mode: mode)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .punkRallyShowStats)) { _ in
                 openMoreDestination(.stats)
             }
@@ -219,6 +264,11 @@ public struct PunkRallyTabView: View {
                 NotificationCenter.default.publisher(for: .punkRallyRetryStatsSync)
             ) { _ in
                 Task { await StatsSyncCoordinator.shared.syncNow(reason: "settingsRetry") }
+            }
+            .onReceive(
+                NotificationCenter.default.publisher(for: .punkRallyRetryPhysicalSync)
+            ) { _ in
+                Task { await PhysicalBookSyncCoordinator.shared.syncNow(reason: "settingsRetry") }
             }
             .onReceive(
                 NotificationCenter.default.publisher(for: .punkRallyRetryYouTubePlayheadSync)
@@ -276,6 +326,7 @@ public struct PunkRallyTabView: View {
                     )
                     Task { await processManualDownloadIntake() }
                     Task { await StatsSyncCoordinator.shared.syncNow(reason: "appActive") }
+                    Task { await PhysicalBookSyncCoordinator.shared.syncNow(reason: "appActive") }
                     Task { await YouTubePlayheadSyncCoordinator.shared.syncNow(reason: "appActive") }
                     Task { await PodcastSyncCoordinator.shared.syncNow(reason: "appActive") }
                     Task { await SettingsSyncCoordinator.shared.syncNow(reason: "appActive") }
@@ -318,6 +369,7 @@ public struct PunkRallyTabView: View {
                                 object: nil
                             )
                         }
+                        PhysicalBookSyncCoordinator.shared.scheduleSyncAfterLocalChange()
                         YouTubePlayheadSyncCoordinator.shared.scheduleSyncAfterLocalChange()
                         PodcastSyncCoordinator.shared.scheduleSyncAfterLocalChange()
                         await SettingsSyncCoordinator.shared.syncPendingOnBackground()
@@ -546,6 +598,7 @@ private struct HomeTabView: View {
     @State private var podcastStore = PodcastDownloadStore.shared
     @State private var queueTick = 0
     @State private var tracker = SessionTracker.shared
+    @State private var physicalStore = PhysicalBookStore.shared
     @State private var motivation = ReadingMotivationStore.shared
     @State private var liveAudioSnapshot: AudioSessionSnapshot?
     @State private var liveAudioSnapshotObservedAt: Date?
@@ -585,6 +638,7 @@ private struct HomeTabView: View {
     /// In-progress books + podcasts (Continue sources), last-touched order.
     private var inProgressItems: [HomeMixedItem] {
         let _ = queueTick
+        let _ = physicalStore.revision
 #if INKAMP_GEOMETRY_HARNESS
         let queue = InkAmpGeometryFixture.queue
 #else
@@ -600,6 +654,7 @@ private struct HomeTabView: View {
             podcastRecents: PodcastRecentStore.shared.all(),
             podcastDownloads: podcastStore.allDownloads(),
             bookLocalTouches: BookRecentStore.shared.all(),
+            physicalBooks: physicalStore.readingBooks,
             upNextLimit: 40
         )
 #endif
@@ -694,6 +749,17 @@ private struct HomeTabView: View {
 #endif
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        NotificationCenter.default.post(
+                            name: .punkRallyOpenPhysicalLog,
+                            object: nil
+                        )
+                    } label: {
+                        Label("Log print", systemImage: "book.pages")
+                    }
+                    .accessibilityLabel("Log physical book reading")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
                         showMotivationSettings = true
                     } label: {
                         Label("Reading motivation", systemImage: "target")
@@ -756,6 +822,13 @@ private struct HomeTabView: View {
                 NotificationCenter.default.publisher(for: .punkRallyPlayPodcastEpisode)
             ) { _ in
                 queueTick &+= 1
+            }
+            .onReceive(
+                NotificationCenter.default.publisher(for: .punkRallyPhysicalBooksDidChange)
+            ) { _ in
+                queueTick &+= 1
+                statsTick &+= 1
+                Task { await publishContinueWidget() }
             }
             .onReceive(
                 NotificationCenter.default.publisher(for: .punkRallyHomeQueueDidChange)
@@ -844,9 +917,10 @@ private struct HomeTabView: View {
         await refreshStorytellerSourceStatus()
         await mediaViewModel?.refreshMetadata(source: "HomePullToRefresh")
         async let statsSync: Void = StatsSyncCoordinator.shared.syncNow(reason: "homeRefresh")
+        async let physicalSync: Void = PhysicalBookSyncCoordinator.shared.syncNow(reason: "homeRefresh")
         async let ytSync: Void = YouTubePlayheadSyncCoordinator.shared.syncNow(reason: "homeRefresh")
         async let podSync: Void = PodcastSyncCoordinator.shared.syncNow(reason: "homeRefresh")
-        _ = await (statsSync, ytSync, podSync)
+        _ = await (statsSync, physicalSync, ytSync, podSync)
         queueTick &+= 1
         statsTick &+= 1
         await publishContinueWidget()
@@ -1177,6 +1251,8 @@ private struct HomeTabView: View {
                 } else {
                     await openMixedItem(item)
                 }
+            case .physical:
+                await openMixedItem(item)
         }
     }
 
@@ -1224,6 +1300,8 @@ private struct HomeTabView: View {
                 guard case .podcast(let episodeID) = liveAudioSnapshot.kind,
                     episodeID == entry.episodeID
                 else { return nil }
+            case .physical:
+                return nil
         }
         return liveAudioSnapshot.playbackRate
     }
@@ -1242,6 +1320,12 @@ private struct HomeTabView: View {
                     vm.pendingOpenBookID = book.id
                     NotificationCenter.default.post(name: .silveranShowLibrary, object: nil)
                 }
+            case .physical(let book):
+                NotificationCenter.default.post(
+                    name: .punkRallyOpenPhysicalLog,
+                    object: nil,
+                    userInfo: ["bookID": book.id]
+                )
             case .podcast(let entry):
                 let watchURL =
                     entry.youtubeURL
@@ -1380,6 +1464,8 @@ private struct HomeTabView: View {
                     )
                 }
                 return media
+            case .physical:
+                return []
         }
     }
 
@@ -1396,6 +1482,8 @@ private struct HomeTabView: View {
                 } else {
                     await openPodcastAudio(entry)
                 }
+            case .physical:
+                await openMixedItem(item)
         }
     }
 
@@ -1663,13 +1751,15 @@ private struct HomeTabView: View {
         switch item {
             case .book(_, _, _, let badge):
                 switch badge {
-                    case .ebook: return .ebook
+                    case .ebook, .print: return .ebook
                     case .audiobook: return .audiobook
                     case .readaloud: return .readaloud
                     case .podcast: return .podcast
                 }
             case .podcast:
                 return .podcast
+            case .physical:
+                return .ebook
         }
     }
 
@@ -1682,6 +1772,9 @@ private struct HomeTabView: View {
                 return await BookServiceActor.shared.cachedCoverData(for: book.id, audio: false)
             case .podcast(let entry):
                 guard let url = entry.coverURL else { return nil }
+                return try? await URLSession.shared.data(from: url).0
+            case .physical(let book):
+                guard let coverURL = book.coverURL, let url = URL(string: coverURL) else { return nil }
                 return try? await URLSession.shared.data(from: url).0
         }
     }
@@ -1707,6 +1800,8 @@ private struct HomeMixedCoverView: View {
                     bookCover(book)
                 case .podcast(let entry):
                     podcastCover(entry)
+                case .physical(let book):
+                    PhysicalBookCoverView(coverURL: book.coverURL, width: width, height: height)
                 case nil:
                     Image(systemName: "books.vertical")
                         .foregroundStyle(Color.white.opacity(0.72))
@@ -1806,10 +1901,12 @@ private struct HomeMixedCoverView: View {
 
 // MARK: - Library
 
-/// Library = searchable ink+amp catalogue (Silveran's full grid, no inner tab bar).
+/// Library = searchable ink+amp catalogue (Silveran's full grid, Print shelf, and Explore).
 private struct LibraryTabView: View {
     var body: some View {
-        PunkRallyLibraryView()
+        PunkRallyLibraryView(printTabContent: { searchText in
+            AnyView(PhysicalBooksTabView(searchText: searchText))
+        })
     }
 }
 
@@ -1898,6 +1995,9 @@ private struct PunkRallyShellToastModifier: ViewModifier {
             }
             .onReceive(NotificationCenter.default.publisher(for: .punkRallyStatsSyncFailed)) { _ in
                 showToast("Couldn't sync Stats · try again")
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .punkRallyPhysicalSyncFailed)) { _ in
+                showToast("Couldn't sync Print shelf · try again")
             }
             .onReceive(
                 NotificationCenter.default.publisher(for: .punkRallyYouTubePlayheadSyncFailed)

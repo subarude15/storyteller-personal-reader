@@ -120,6 +120,22 @@ extension Notification.Name {
     public static let punkRallyShowHome = Notification.Name("punkRallyShowHome")
     /// Host selected Home after OpenContinue — HomeTabView opens the Continue item.
     public static let punkRallyPerformContinue = Notification.Name("punkRallyPerformContinue")
+    /// Physical books or reading sessions changed locally or via remote sync.
+    public static let punkRallyPhysicalBooksDidChange = Notification.Name(
+        "punkRallyPhysicalBooksDidChange"
+    )
+    /// Settings / Stats: request an immediate physical book sync retry.
+    public static let punkRallyRetryPhysicalSync = Notification.Name("punkRallyRetryPhysicalSync")
+    /// PhysicalBookSyncCoordinator published UI state.
+    public static let punkRallyPhysicalSyncUIDidChange = Notification.Name(
+        "punkRallyPhysicalSyncUIDidChange"
+    )
+    /// Physical book sync failed after an explicit user retry — host toast.
+    public static let punkRallyPhysicalSyncFailed = Notification.Name("punkRallyPhysicalSyncFailed")
+    /// Switch Library tab to the Print segment (or show Print shelf).
+    public static let punkRallyShowPrintBooks = Notification.Name("punkRallyShowPrintBooks")
+    /// Open the physical reading timer / log sheet (optional userInfo["bookID"] as UUID).
+    public static let punkRallyOpenPhysicalLog = Notification.Name("punkRallyOpenPhysicalLog")
 }
 
 /// Posts SessionTracker lifecycle events from AppleKit players into the app target.
@@ -783,44 +799,72 @@ private struct PodcastShelfDownloadRow: View {
 
 /// Full catalogue browser ("Library" tab) without Silveran's inner tab bar:
 /// searchable cover grid with book-detail navigation destinations wired.
-/// Wrapper around Silveran's internal `BooksContentView`, plus habit-based Ideas.
+/// Wrapper around Silveran's internal `BooksContentView`, plus optional Print
+/// shelf and habit-based Ideas.
 public struct PunkRallyLibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
     private var theme: InkAmpAppTheme { .resolve(for: colorScheme) }
 
     private enum LibrarySegment: String, CaseIterable, Identifiable {
         case library = "Library"
+        case print = "Print"
         case ideas = "Ideas"
         var id: String { rawValue }
     }
 
+    private let printTabContent: ((String) -> AnyView)?
+
     @State private var segment: LibrarySegment = .library
     @State private var searchText = ""
+    @State private var printSearchText = ""
     @State private var ideasSearchText = ""
     @State private var showSettings = false
     @State private var showOfflineSheet = false
     @State private var navigationPath = NavigationPath()
 
-    public init() {}
+    public init(printTabContent: ((String) -> AnyView)? = nil) {
+        self.printTabContent = printTabContent
+    }
+
+    private var visibleSegments: [LibrarySegment] {
+        printTabContent != nil ? [.library, .print, .ideas] : [.library, .ideas]
+    }
 
     private var searchBinding: Binding<String> {
         Binding(
-            get: { segment == .library ? searchText : ideasSearchText },
+            get: {
+                switch segment {
+                case .library: return searchText
+                case .print: return printSearchText
+                case .ideas: return ideasSearchText
+                }
+            },
             set: { newValue in
-                if segment == .library {
+                switch segment {
+                case .library:
                     searchText = newValue
-                } else {
+                case .print:
+                    printSearchText = newValue
+                case .ideas:
                     ideasSearchText = newValue
                 }
             }
         )
     }
 
+    private var searchPrompt: String {
+        switch segment {
+        case .library: return "Search"
+        case .print: return "Search print books"
+        case .ideas: return "Search Open Library"
+        }
+    }
+
     public var body: some View {
         NavigationStack(path: $navigationPath) {
             VStack(spacing: 0) {
                 Picker("Library section", selection: $segment) {
-                    ForEach(LibrarySegment.allCases) { value in
+                    ForEach(visibleSegments) { value in
                         Text(value.rawValue).tag(value)
                     }
                 }
@@ -835,6 +879,15 @@ public struct PunkRallyLibraryView: View {
                     case .library:
                         BooksContentView(searchText: searchText, navigationTitle: "Library")
                             .environment(\.mediaGridTapOpensPlayer, true)
+                    case .print:
+                        if let printTabContent {
+                            printTabContent(printSearchText)
+                                .navigationTitle("Library")
+                                .navigationBarTitleDisplayMode(.inline)
+                        } else {
+                            BooksContentView(searchText: searchText, navigationTitle: "Library")
+                                .environment(\.mediaGridTapOpensPlayer, true)
+                        }
                     case .ideas:
                         IdeasRootView(searchText: ideasSearchText)
                     }
@@ -850,10 +903,15 @@ public struct PunkRallyLibraryView: View {
             .searchable(
                 text: searchBinding,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: segment == .library ? "Search" : "Search Open Library"
+                prompt: searchPrompt
             )
             .onChange(of: segment) { _, _ in
                 navigationPath = NavigationPath()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .punkRallyShowPrintBooks)) { _ in
+                guard printTabContent != nil else { return }
+                navigationPath = NavigationPath()
+                segment = .print
             }
             .libraryNavigationDestinations(
                 showSettings: $showSettings,
