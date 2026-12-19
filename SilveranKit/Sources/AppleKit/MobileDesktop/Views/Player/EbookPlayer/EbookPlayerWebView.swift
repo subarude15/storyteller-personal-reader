@@ -114,6 +114,8 @@ private func makeBookOpenScript(ebookPath: URL?) -> WKUserScript {
                     }).catch(function(error) {
                         window.silveranOpeningBookPath = null;
                         console.error('[SilveranBookOpen] failed to open book', error);
+                        const message = error && error.message ? String(error.message) : String(error || 'Failed to open book');
+                        window.webkit?.messageHandlers?.BookLoadError?.postMessage({ message: message });
                     });
 
                     return true;
@@ -138,6 +140,12 @@ private class WebViewCoordinator2: NSObject, WKNavigationDelegate, WKScriptMessa
     }
     var onContentPurged: (() -> Void)?
     var onReaderReady: (() -> Void)?
+    var onLoadError: ((String) -> Void)?
+    #if os(iOS)
+    var onUnhandledTap: (() -> Void)?
+    private var lastJSInteractionAt: CFAbsoluteTime = 0
+    private var pendingTapFallbackTask: Task<Void, Never>?
+    #endif
 
     init(onNavigationFinished: @escaping () -> Void) {
         self.onNavigationFinished = onNavigationFinished
@@ -161,6 +169,14 @@ private class WebViewCoordinator2: NSObject, WKNavigationDelegate, WKScriptMessa
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage,
     ) {
+        #if os(iOS)
+        if Self.isInteractiveMessage(message.name) {
+            lastJSInteractionAt = CFAbsoluteTimeGetCurrent()
+            pendingTapFallbackTask?.cancel()
+            pendingTapFallbackTask = nil
+        }
+        #endif
+
         if router.route(name: message.name, body: message.body) {
             return
         }
@@ -286,7 +302,12 @@ private class WebViewCoordinator2: NSObject, WKNavigationDelegate, WKScriptMessa
         didFail navigation: WKNavigation!,
         withError error: Error,
     ) {
+        let nsError = error as NSError
+        guard !(nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled) else {
+            return
+        }
         debugLog("[EbookPlayerWebView] Navigation failed: \(error.localizedDescription)")
+        onLoadError?(error.localizedDescription)
     }
 
     func webView(
@@ -294,11 +315,73 @@ private class WebViewCoordinator2: NSObject, WKNavigationDelegate, WKScriptMessa
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error,
     ) {
+        let nsError = error as NSError
+        guard !(nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled) else {
+            return
+        }
         debugLog(
             "[EbookPlayerWebView] Provisional navigation failed: \(error.localizedDescription)"
         )
+        onLoadError?(error.localizedDescription)
+    }
+
+    #if os(iOS)
+    private static let interactiveMessages: Set<String> = [
+        "OverlayToggled",
+        "MarginClickNav",
+        "PageFlipped",
+        "Relocated",
+        "mediaOverlaySeek",
+        "TextSelection",
+        "SelectionHighlight",
+        "SelectionDefine",
+        "SelectionShare",
+        "SelectionTranslate",
+        "SelectionSearch",
+        "SelectionCopy",
+        "HighlightSetColor",
+        "HighlightDelete",
+        "HighlightEdit",
+    ]
+
+    private static func isInteractiveMessage(_ name: String) -> Bool {
+        interactiveMessages.contains(name)
+    }
+
+    @objc func handleNativeTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended, let view = recognizer.view else { return }
+        let width = view.bounds.width
+        guard width > 0 else { return }
+
+        let location = recognizer.location(in: view)
+        let inCenterZone = location.x >= width * 0.15 && location.x <= width * 0.85
+        let inTopZone = location.y <= 96
+        guard inCenterZone || inTopZone else { return }
+
+        let tapTime = CFAbsoluteTimeGetCurrent()
+        pendingTapFallbackTask?.cancel()
+        pendingTapFallbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled, let self else { return }
+            if self.lastJSInteractionAt < tapTime - 0.02 {
+                self.onUnhandledTap?()
+            }
+        }
+    }
+    #endif
+}
+
+#if os(iOS)
+@available(iOS 17.0, *)
+extension WebViewCoordinator2: UIGestureRecognizerDelegate {
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer,
+    ) -> Bool {
+        true
     }
 }
+#endif
 
 #if os(iOS)
 @available(iOS 17.0, *)
@@ -404,6 +487,7 @@ private func makeWebViewConfiguration2(
     let contentController = WKUserContentController()
     contentController.add(coordinator, name: "ConsoleLog")
     contentController.add(coordinator, name: "BookStructureReady")
+    contentController.add(coordinator, name: "BookLoadError")
     contentController.add(coordinator, name: "Relocated")
     contentController.add(coordinator, name: "PageFlipped")
     contentController.add(coordinator, name: "OverlayToggled")
@@ -442,17 +526,23 @@ struct EbookPlayerWebView: View {
     @Binding var commsBridge: ReaderCommsBridge?
     let onBridgeReady: ((ReaderCommsBridge) -> Void)?
     let onContentPurged: (() -> Void)?
+    let onLoadError: ((String) -> Void)?
+    let onUnhandledTap: (() -> Void)?
 
     init(
         ebookPath: URL?,
         commsBridge: Binding<ReaderCommsBridge?>,
         onBridgeReady: ((ReaderCommsBridge) -> Void)?,
         onContentPurged: (() -> Void)? = nil,
+        onLoadError: ((String) -> Void)? = nil,
+        onUnhandledTap: (() -> Void)? = nil,
     ) {
         self.ebookPath = ebookPath
         self._commsBridge = commsBridge
         self.onBridgeReady = onBridgeReady
         self.onContentPurged = onContentPurged
+        self.onLoadError = onLoadError
+        self.onUnhandledTap = onUnhandledTap
     }
 
     var body: some View {
@@ -461,6 +551,8 @@ struct EbookPlayerWebView: View {
             commsBridge: $commsBridge,
             onBridgeReady: onBridgeReady,
             onContentPurged: onContentPurged,
+            onLoadError: onLoadError,
+            onUnhandledTap: onUnhandledTap,
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(iOS)
@@ -475,6 +567,8 @@ private struct WebViewWrapper2: View {
     @Binding var commsBridge: ReaderCommsBridge?
     let onBridgeReady: ((ReaderCommsBridge) -> Void)?
     let onContentPurged: (() -> Void)?
+    let onLoadError: ((String) -> Void)?
+    let onUnhandledTap: (() -> Void)?
     @State private var webView: WKWebView?
 
     var body: some View {
@@ -487,6 +581,8 @@ private struct WebViewWrapper2: View {
                 markJsReady(reason: "ReaderReady")
             },
             onContentPurged: onContentPurged,
+            onLoadError: onLoadError,
+            onUnhandledTap: onUnhandledTap,
         )
         .onChange(of: webView) { oldValue, newValue in
             if newValue != nil {
@@ -507,6 +603,7 @@ private struct WebViewWrapper2: View {
 
             guard FileManager.default.fileExists(atPath: url.path) else {
                 debugLog("[EbookPlayerWebView] ERROR: foliate_wrap.html not found at \(url.path)")
+                onLoadError?("Reader resources could not be found.")
                 return
             }
 
@@ -550,6 +647,8 @@ private struct WebViewRepresentable2: PlatformViewRepresentable {
     let onBridgeReady: ((ReaderCommsBridge) -> Void)?
     let onReaderReady: () -> Void
     let onContentPurged: (() -> Void)?
+    let onLoadError: ((String) -> Void)?
+    let onUnhandledTap: (() -> Void)?
 
     #if os(macOS)
     func makeNSView(context: Context) -> WKWebView {
@@ -588,6 +687,13 @@ private struct WebViewRepresentable2: PlatformViewRepresentable {
         if UIDevice.current.userInterfaceIdiom == .pad {
             wkWebView.scrollView.contentInsetAdjustmentBehavior = .never
         }
+        let fallbackTap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(WebViewCoordinator2.handleNativeTap(_:)),
+        )
+        fallbackTap.cancelsTouchesInView = false
+        fallbackTap.delegate = context.coordinator
+        wkWebView.addGestureRecognizer(fallbackTap)
         #endif
 
         wkWebView.navigationDelegate = context.coordinator
@@ -622,6 +728,10 @@ private struct WebViewRepresentable2: PlatformViewRepresentable {
         let coordinator = WebViewCoordinator2(onNavigationFinished: {})
         coordinator.onReaderReady = onReaderReady
         coordinator.onContentPurged = onContentPurged
+        coordinator.onLoadError = onLoadError
+        #if os(iOS)
+        coordinator.onUnhandledTap = onUnhandledTap
+        #endif
         return coordinator
     }
 }

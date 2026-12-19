@@ -300,7 +300,7 @@ private struct iOSRootView: View {
                 "[RestoreTrace][Restore] awaitPrerequisites deltaMs=\(String(format: "%.1f", (afterStartup - restoreStarted) * 1000))"
             )
             if mediaViewModel.pendingOpenBookID == nil {
-                if let bookData = await LastOpenBookStore.loadPlayerBookData(),
+                if let bookData = await LastOpenBookStore.consumePlayerBookDataForRestore(),
                     mediaViewModel.pendingOpenBookID == nil
                 {
                     PlayerPresenter.shared.present(bookData)
