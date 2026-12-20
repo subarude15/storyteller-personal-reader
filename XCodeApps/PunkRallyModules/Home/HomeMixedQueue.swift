@@ -114,6 +114,12 @@ public enum HomeMixedItem: Identifiable, Equatable, Sendable {
                     title: entry.title,
                     coverURL: entry.coverURL
                 )
+            case .physical(let book):
+                return .podcast(
+                    episodeID: book.mediaID,
+                    title: book.title,
+                    coverURL: book.coverURL.flatMap(URL.init(string:))
+                )
         }
     }
 }
