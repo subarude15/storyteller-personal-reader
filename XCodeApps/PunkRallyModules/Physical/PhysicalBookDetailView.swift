@@ -320,12 +320,12 @@ struct PhysicalBookDetailView: View {
             }
 
             if let projection {
-                let tonight = ReadingMotivationFinishCopy.isTonight(projection)
+                let tonight = Self.isProjectedTonight(projection)
                 HStack(spacing: 6) {
                     Image(systemName: tonight ? "sparkles" : "calendar")
                         .font(.caption)
                         .foregroundStyle(tonight ? PunkRallyTheme.Accent.primary : chrome.textMuted)
-                    Text(ReadingMotivationFinishCopy.label(projection))
+                    Text(Self.projectedFinishLabel(projection))
                         .font(tonight ? .caption.weight(.semibold) : .caption)
                         .foregroundStyle(tonight ? PunkRallyTheme.Accent.primary : chrome.textMuted)
                 }
@@ -477,6 +477,35 @@ struct PhysicalBookDetailView: View {
             RoundedRectangle(cornerRadius: PunkRallyTheme.Metric.buttonCornerRadius)
                 .stroke(chrome.border, lineWidth: 1)
         )
+    }
+
+    private static func isProjectedTonight(
+        _ projection: ReadingMotivationFinishProjection,
+        calendar: Calendar = .current,
+        now: Date = Date()
+    ) -> Bool {
+        if case .estimate(let date, _) = projection {
+            return calendar.isDate(date, inSameDayAs: now)
+        }
+        return false
+    }
+
+    private static func projectedFinishLabel(
+        _ projection: ReadingMotivationFinishProjection,
+        calendar: Calendar = .current,
+        now: Date = Date()
+    ) -> String {
+        switch projection {
+            case .finished:
+                return "Finished"
+            case .estimate(let date, let basis):
+                if calendar.isDate(date, inSameDayAs: now) {
+                    return "Finish tonight · " + basis
+                }
+                return "Est. "
+                    + DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
+                    + " · " + basis
+        }
     }
 
     private static let sessionDateFormatter: DateFormatter = {

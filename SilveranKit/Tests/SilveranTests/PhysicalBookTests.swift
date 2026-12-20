@@ -164,9 +164,10 @@ struct PhysicalBookTests {
             now: now,
             calendar: utcCalendar
         )
-        #expect(projection != nil)
-        if let projection {
-            #expect(ReadingMotivationFinishCopy.isTonight(projection, calendar: utcCalendar, now: now))
+        if case .estimate(let projectedDate, _) = projection {
+            #expect(utcCalendar.isDate(projectedDate, inSameDayAs: now))
+        } else {
+            Issue.record("Expected estimate projection for remaining pages")
         }
     }
 
