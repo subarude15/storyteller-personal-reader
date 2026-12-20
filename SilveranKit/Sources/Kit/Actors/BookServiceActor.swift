@@ -1768,6 +1768,24 @@ public actor BookServiceActor {
         return await storyteller.pushInkampSettingsDocument(document)
     }
 
+    public func fetchInkampPhysicalSyncDocument() async
+        -> StorytellerActor.InkampPhysicalSyncFetchResult
+    {
+        guard let storyteller = await primaryStorytellerActor() else {
+            return .unavailable(reason: "no Storyteller source")
+        }
+        return await storyteller.fetchInkampPhysicalSyncDocument()
+    }
+
+    public func pushInkampPhysicalSyncDocument(_ document: InkampPhysicalSyncDocument) async
+        -> StorytellerActor.InkampPhysicalSyncPushResult
+    {
+        guard let storyteller = await primaryStorytellerActor() else {
+            return .failure(reason: "no Storyteller source")
+        }
+        return await storyteller.pushInkampPhysicalSyncDocument(document)
+    }
+
     public func fetchInkampBookFormatLinksDocument(sourceID: BookSourceID) async
         -> BookFormatLinkFetchResult
     {

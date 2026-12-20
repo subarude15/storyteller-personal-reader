@@ -423,6 +423,144 @@ extension StorytellerActor {
         UserDefaults.standard.string(forKey: Self.inkampPodcastSyncCollectionUUIDKey)
     }
 
+    // MARK: - ink+amp physical books sync (private collection blob)
+
+    public enum InkampPhysicalSyncFetchResult: Sendable {
+        case document(InkampPhysicalSyncDocument)
+        case empty
+        case unavailable(reason: String)
+    }
+
+    public enum InkampPhysicalSyncPushResult: Sendable {
+        case success
+        case failure(reason: String)
+    }
+
+    private static let inkampPhysicalSyncCollectionUUIDKey =
+        "punkRally.physical.collectionUUID.v1"
+
+    /// Fetches the perpetual physical book + session sync document from Storyteller.
+    public func fetchInkampPhysicalSyncDocument() async -> InkampPhysicalSyncFetchResult {
+        guard await ensureAuthentication() != nil else {
+            return .unavailable(reason: "auth failed")
+        }
+
+        let collections = await fetchCollections()
+        if let collections {
+            if let collection = collections.first(where: {
+                $0.name == InkampPhysicalSyncDocument.collectionName
+            }) {
+                rememberInkampPhysicalSyncCollectionUUID(collection.uuid)
+                return Self.physicalSyncDocument(from: collection)
+            }
+        } else {
+            if let remembered = rememberedInkampPhysicalSyncCollectionUUID(),
+                let collection = await fetchCollection(uuid: remembered)
+            {
+                return Self.physicalSyncDocument(from: collection)
+            }
+            return .unavailable(reason: "fetchCollections failed")
+        }
+
+        if let remembered = rememberedInkampPhysicalSyncCollectionUUID(),
+            let collection = await fetchCollection(uuid: remembered)
+        {
+            return Self.physicalSyncDocument(from: collection)
+        }
+
+        return .empty
+    }
+
+    private static func physicalSyncDocument(from collection: StorytellerCollection)
+        -> InkampPhysicalSyncFetchResult
+    {
+        guard let description = collection.description, !description.isEmpty else {
+            return .empty
+        }
+        guard description.hasPrefix("{") else {
+            return .empty
+        }
+        guard let doc = try? PhysicalBookSyncMerge.decodeDescription(description) else {
+            return .empty
+        }
+        return .document(doc)
+    }
+
+    /// Upserts the physical books + sessions document onto the private Storyteller collection.
+    public func pushInkampPhysicalSyncDocument(_ document: InkampPhysicalSyncDocument) async
+        -> InkampPhysicalSyncPushResult
+    {
+        guard await ensureAuthentication() != nil else {
+            return .failure(reason: "auth failed")
+        }
+        let encoded: String
+        do {
+            encoded = try PhysicalBookSyncMerge.encodeDescription(document)
+        } catch {
+            logStorytellerError("pushInkampPhysicalSyncDocument encode", error: error)
+            return .failure(reason: "encode failed")
+        }
+
+        if let existing = await inkampPhysicalSyncCollection() {
+            rememberInkampPhysicalSyncCollectionUUID(existing.uuid)
+            let updated = await updateCollection(
+                uuid: existing.uuid,
+                payload: StorytellerCollectionUpdatePayload(
+                    description: encoded,
+                    isPublic: false
+                )
+            )
+            if updated != nil {
+                return .success
+            }
+            return .failure(reason: "updateCollection failed uuid=\(existing.uuid)")
+        }
+
+        let created = await createCollection(
+            StorytellerCollectionCreatePayload(
+                name: InkampPhysicalSyncDocument.collectionName,
+                description: encoded,
+                isPublic: false,
+                users: nil
+            )
+        )
+        if let created {
+            if created.uuid != "pending" {
+                rememberInkampPhysicalSyncCollectionUUID(created.uuid)
+            }
+            return .success
+        }
+        return .failure(
+            reason: "createCollection failed name=\(InkampPhysicalSyncDocument.collectionName)"
+        )
+    }
+
+    private func inkampPhysicalSyncCollection() async -> StorytellerCollection? {
+        if let collections = await fetchCollections(),
+            let found = collections.first(where: {
+                $0.name == InkampPhysicalSyncDocument.collectionName
+            })
+        {
+            rememberInkampPhysicalSyncCollectionUUID(found.uuid)
+            return found
+        }
+        if let uuid = rememberedInkampPhysicalSyncCollectionUUID(),
+            let collection = await fetchCollection(uuid: uuid)
+        {
+            return collection
+        }
+        return nil
+    }
+
+    private func rememberInkampPhysicalSyncCollectionUUID(_ uuid: String) {
+        guard uuid != "pending", !uuid.isEmpty else { return }
+        UserDefaults.standard.set(uuid, forKey: Self.inkampPhysicalSyncCollectionUUIDKey)
+    }
+
+    private func rememberedInkampPhysicalSyncCollectionUUID() -> String? {
+        UserDefaults.standard.string(forKey: Self.inkampPhysicalSyncCollectionUUIDKey)
+    }
+
     // MARK: - ink+amp settings sync (private collection blob)
 
     public enum InkampSettingsFetchResult: Sendable {

@@ -25,6 +25,15 @@ public struct BookStructureReadyMessage: Codable {
     public let sectionFractions: [Double]?
 }
 
+/// Sent from JS when opening or parsing the EPUB fails
+public struct BookLoadErrorMessage: Codable, Sendable {
+    public let message: String
+
+    public init(message: String) {
+        self.message = message
+    }
+}
+
 /// Sent when foliate detects a user gesture that flips a page
 public struct PageFlippedMessage: Codable {
     public let direction: String

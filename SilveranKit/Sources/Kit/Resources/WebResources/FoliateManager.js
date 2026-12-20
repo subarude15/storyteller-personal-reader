@@ -174,7 +174,7 @@ class FoliateManager {
   #readaloudSpanHighlighter = new SpanHighlighter();
   #lastSpanHighlightedElement = null;
   #lastSpanHighlightedColor = null;
-  #singleColumnMode = false;
+  #singleColumnMode = true;
   #scrollingMode = false;
   #pageTurnStyle = "slide";
   #pageTurnAnimator = new PageTurnAnimator();
@@ -209,6 +209,49 @@ class FoliateManager {
     const pending = pendingReaderControls(globalThis.window);
     if (pending) this.setReaderControls(pending);
     globalThis.window?.addEventListener?.("pagehide", () => this.#holdArbiter.dispose());
+    this.#attachOuterDocumentFallback();
+  }
+
+  #attachOuterDocumentFallback() {
+    document.addEventListener("click", (event) => {
+      // Ignore taps on the floating selection toolbar
+      if (event.target?.closest?.(".silveran-selection-toolbar")) {
+        return;
+      }
+      // Clicks inside section iframes do not bubble here; this only fires for
+      // taps in outer margins or when no section document is loaded at all.
+      this.clearNonTextSelection();
+      this.#reportOverlayToggle();
+    });
+  }
+
+  #hasMeaningfulSelection(selection) {
+    if (!selection || selection.isCollapsed) return false;
+    const text = selection.toString().trim();
+    return text.length >= 2;
+  }
+
+  clearNonTextSelection() {
+    try {
+      const topSel = window.getSelection?.();
+      if (topSel && !topSel.isCollapsed && !this.#hasMeaningfulSelection(topSel)) {
+        topSel.removeAllRanges();
+      }
+    } catch {
+      // Ignore selection API errors
+    }
+
+    const contents = this.#view?.renderer?.getContents?.() || [];
+    for (const content of contents) {
+      try {
+        const sel = content?.doc?.getSelection?.();
+        if (sel && !sel.isCollapsed && !this.#hasMeaningfulSelection(sel)) {
+          sel.removeAllRanges();
+        }
+      } catch {
+        // Ignore cross-frame/detached doc errors
+      }
+    }
   }
 
   async open(file) {
@@ -367,9 +410,16 @@ class FoliateManager {
           }
         }, { passive: true });
 
+        // On iOS WebKit, click events may not bubble to `doc` when tapping blank
+        // body/html space unless the container is marked clickable.
+        if (navigator.maxTouchPoints > 0) {
+          if (doc.documentElement) doc.documentElement.style.cursor = "pointer";
+          if (doc.body) doc.body.style.cursor = "pointer";
+        }
+
         doc.addEventListener("touchmove", (event) => {
           const selection = doc.getSelection?.();
-          const selecting = selection && !selection.isCollapsed;
+          const selecting = this.#hasMeaningfulSelection(selection);
           if (selecting) {
             event.stopPropagation();
           }
@@ -410,6 +460,12 @@ class FoliateManager {
             isDragging = false;
             touchMoved = false;
             return;
+          }
+          const selection = doc.getSelection?.();
+          if (selection && !selection.isCollapsed && !this.#hasMeaningfulSelection(selection)) {
+            // Accidental selection on blank/image/empty content (where no text toolbar
+            // appears): clear it so it cannot lock the user out of toggling controls.
+            selection.removeAllRanges();
           }
           tapRouter.click(event, doc);
         });
@@ -735,6 +791,67 @@ class FoliateManager {
     });
   }
 
+  #hasRenderedContents() {
+    const contents = this.#view?.renderer?.getContents?.();
+    return Array.isArray(contents) && contents.length > 0;
+  }
+
+  #resolveFallbackSectionId(href) {
+    if (!href || typeof href !== "string") return null;
+    const sections = this.#view?.book?.sections || [];
+    if (!sections.length) return null;
+
+    const [rawPath, fragment] = href.split("#", 2);
+    const cleanedPath = rawPath.replace(/^\/+/, "");
+    const basename = cleanedPath.split("/").pop();
+
+    const matched =
+      sections.find(s => s?.id === cleanedPath) ||
+      sections.find(s => typeof s?.id === "string" && s.id.endsWith(`/${cleanedPath}`)) ||
+      (basename ? sections.find(s => typeof s?.id === "string" && s.id.split("/").pop() === basename) : null);
+
+    if (!matched?.id) return null;
+    return fragment ? `${matched.id}#${fragment}` : matched.id;
+  }
+
+  goToStart() {
+    void this.#goToStartAsync();
+  }
+
+  async #goToStartAsync() {
+    debugLog("FoliateManager", "goToStart()");
+    if (!this.#view) {
+      console.warn("[FM2] goToStart() called but view not initialized");
+      return;
+    }
+
+    try {
+      if (typeof this.#view.init === "function") {
+        await this.#view.init({});
+      } else {
+        await this.#view.goTo(0);
+      }
+    } catch (error) {
+      console.warn("[FM2] goToStart() primary init failed, trying section 0:", error);
+    }
+
+    if (!this.#hasRenderedContents()) {
+      try {
+        await this.#view.goTo(0);
+      } catch (error) {
+        console.warn("[FM2] goToStart() goTo(0) fallback failed:", error);
+      }
+    }
+
+    if (!this.#hasRenderedContents() && typeof this.#view.goRight === "function") {
+      try {
+        await this.#view.goRight();
+      } catch (error) {
+        console.warn("[FM2] goToStart() goRight() fallback failed:", error);
+      }
+    }
+  }
+
   goLeft() {
     debugLog("FoliateManager", "goLeft()");
     if (!this.#view) {
@@ -758,6 +875,10 @@ class FoliateManager {
       console.warn("[FM2] goRight() called but view not initialized");
       return;
     }
+    if (!this.#hasRenderedContents()) {
+      this.goToStart();
+      return;
+    }
     if (this.#nativeSpreadCurl) {
       void this.#spreadCurl.turn(true, () => this.#view.goRight(), () => this.#spreadPosition());
       return;
@@ -770,12 +891,42 @@ class FoliateManager {
   }
 
   goTo(href) {
+    void this.#goToAsync(href);
+  }
+
+  async #goToAsync(href) {
     debugLog("FoliateManager", "goTo() - href:", href);
     if (!this.#view) {
       console.warn("[FM2] goTo() called but view not initialized");
       return;
     }
-    this.#view.goTo(href);
+
+    const hadContents = this.#hasRenderedContents();
+    let targetResult = null;
+    try {
+      if (href != null && href !== "") {
+        targetResult = await this.#view.goTo(href);
+      }
+    } catch (error) {
+      console.warn("[FM2] goTo() failed for href:", href, error);
+    }
+
+    if (!targetResult && !this.#hasRenderedContents()) {
+      const fallbackHref = this.#resolveFallbackSectionId(href);
+      if (fallbackHref && fallbackHref !== href) {
+        debugLog("FoliateManager", "Retrying goTo() with resolved section href:", fallbackHref);
+        try {
+          targetResult = await this.#view.goTo(fallbackHref);
+        } catch (error) {
+          console.warn("[FM2] goTo() fallback href failed:", fallbackHref, error);
+        }
+      }
+    }
+
+    if (!hadContents && !this.#hasRenderedContents()) {
+      console.warn("[FM2] goTo() rendered no contents; falling back to start of book");
+      await this.#goToStartAsync();
+    }
   }
 
   async goToFractionInSection(sectionIndex, fraction) {
@@ -784,17 +935,45 @@ class FoliateManager {
       console.warn("[FM2] goToFractionInSection() called but view not initialized");
       return;
     }
-    if (typeof sectionIndex !== 'number' || typeof fraction !== 'number') {
+    if (typeof sectionIndex !== 'number' || typeof fraction !== 'number' ||
+        !Number.isFinite(sectionIndex) || !Number.isFinite(fraction)) {
       console.warn("[FM2] goToFractionInSection() - invalid parameters");
+      if (!this.#hasRenderedContents()) {
+        await this.#goToStartAsync();
+      }
       return;
     }
-    await this.#view.goToFractionInSection(sectionIndex, fraction);
+
+    const sectionCount = this.#view?.book?.sections?.length ?? 0;
+    const clampedIndex = sectionCount > 0
+      ? Math.max(0, Math.min(sectionCount - 1, Math.trunc(sectionIndex)))
+      : Math.max(0, Math.trunc(sectionIndex));
+    const clampedFraction = Math.max(0, Math.min(1, fraction));
+
+    const hadContents = this.#hasRenderedContents();
+    try {
+      await this.#view.goToFractionInSection(clampedIndex, clampedFraction);
+    } catch (error) {
+      console.warn("[FM2] goToFractionInSection() failed:", error);
+    }
+
+    if (!hadContents && !this.#hasRenderedContents()) {
+      console.warn("[FM2] goToFractionInSection() rendered no contents; falling back to start");
+      await this.#goToStartAsync();
+    }
   }
 
   async goToBookFraction(bookFraction) {
     debugLog("FoliateManager", `goToBookFraction(${bookFraction})`);
     if (!this.#view) {
       console.warn("[FM2] goToBookFraction() called but view not initialized");
+      return;
+    }
+    if (typeof bookFraction !== "number" || !Number.isFinite(bookFraction)) {
+      console.warn("[FM2] goToBookFraction() - invalid fraction");
+      if (!this.#hasRenderedContents()) {
+        await this.#goToStartAsync();
+      }
       return;
     }
 
@@ -1035,6 +1214,7 @@ class FoliateManager {
 
   #updateMaxInlineSize() {
     if (!this.#view?.renderer) return;
+    if (!Number.isFinite(window.innerWidth) || window.innerWidth <= 0) return;
 
     if (this.#usesSpread) {
       // max-inline-size last: it is the attribute that triggers a re-render.

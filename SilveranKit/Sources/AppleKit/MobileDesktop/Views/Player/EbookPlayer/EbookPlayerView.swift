@@ -30,6 +30,9 @@ extension View {
 #if os(iOS)
 extension Notification.Name {
     static let appWillResignActive = Notification.Name("appWillResignActive")
+    public static let silveranRevealReaderControls = Notification.Name(
+        "silveranRevealReaderControls"
+    )
 }
 #endif
 
@@ -97,6 +100,9 @@ public struct EbookPlayerView: View {
         }
         .navigationBarHidden(true)
         .toolbar(.hidden, for: .tabBar)
+        .onReceive(NotificationCenter.default.publisher(for: .silveranRevealReaderControls)) { _ in
+            viewModel.revealOverlay()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .appWillResignActive)) { _ in
             var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
@@ -566,8 +572,15 @@ public struct EbookPlayerView: View {
                             onContentPurged: {
                                 viewModel.recoveryManager?.handleContentPurged()
                             },
+                            onLoadError: { message in
+                                viewModel.handleLoadError(message)
+                            },
+                            onUnhandledTap: {
+                                viewModel.handleUnhandledWebViewTap()
+                            },
                         )
                     )
+                    .id(viewModel.webViewReloadID)
                     .ignoresSafeArea(.all)
 
                     if isSpread {
@@ -584,12 +597,20 @@ public struct EbookPlayerView: View {
                                     initialColorScheme: colorScheme,
                                 )
                             },
+                            onLoadError: { message in
+                                viewModel.handleLoadError(message)
+                            },
                         )
                     )
+                    .id(viewModel.webViewReloadID)
                     #endif
-                } else {
+                } else if viewModel.loadErrorMessage == nil {
                     ProgressView("Loading book...")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                if let errorMessage = viewModel.loadErrorMessage {
+                    readerLoadErrorOverlay(message: errorMessage)
                 }
             }
 
@@ -692,6 +713,10 @@ public struct EbookPlayerView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
+            if !viewModel.isTopBarVisible && !viewModel.isPageCurlActive {
+                topBarRevealEdge
+            }
+
             if viewModel.isTopBarVisible && !viewModel.isPageCurlActive {
                 EbookPlayerTopToolbar(
                     hasAudioNarration: viewModel.hasAudioNarration,
@@ -708,11 +733,7 @@ public struct EbookPlayerView: View {
                     showAudioSidebar: $viewModel.showAudioSidebar,
                     searchManager: viewModel.searchManager,
                     onDismiss: {
-                        if let onClose {
-                            onClose()
-                        } else {
-                            dismiss()
-                        }
+                        closeReader()
                     },
                     onChapterSelected: viewModel.handleChapterSelection,
                     onSyncToggle: { enabled in
@@ -863,7 +884,106 @@ public struct EbookPlayerView: View {
         }
     }
 
+    private func closeReader() {
+        #if os(iOS)
+        if let onClose {
+            onClose()
+        } else {
+            viewModel.clearPersistedRestoreRouteIfMatching()
+            dismiss()
+        }
+        #else
+        onClose?()
+        #endif
+    }
+
+    private func readerLoadErrorOverlay(message: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 34, weight: .medium))
+                .foregroundStyle(readerForegroundColor.opacity(0.85))
+
+            VStack(spacing: 6) {
+                Text("Couldn't open this book")
+                    .font(.headline)
+                    .foregroundStyle(readerForegroundColor)
+
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(readerForegroundColor.opacity(0.75))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    viewModel.retryLoad()
+                } label: {
+                    Text("Try Again")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(readerForegroundColor.opacity(0.14))
+                        .foregroundStyle(readerForegroundColor)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                #if os(iOS)
+                Button {
+                    closeReader()
+                } label: {
+                    Text("Back to Library")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Color.accentColor)
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                #endif
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: 340)
+        .background(readerBackgroundColor.opacity(0.96))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(readerForegroundColor.opacity(0.14), lineWidth: 1)
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     #if os(iOS)
+    /// Transparent hit zone in the top safe-area/margin band when controls are hidden.
+    /// Ensures tapping or pulling down from the top edge always reveals the toolbar
+    /// (and Back button) even if the WebView is blank, frozen, or holding a selection.
+    private var topBarRevealEdge: some View {
+        let stripHeight = max(safeAreaInsets.top, 20) + 28
+        return Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: stripHeight)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                viewModel.revealOverlay()
+            }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 20)
+                    .onEnded { value in
+                        let dy = value.translation.height
+                        let dx = abs(value.translation.width)
+                        if dy > 24 && dy > dx {
+                            viewModel.revealOverlay()
+                        }
+                    }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea(edges: .top)
+            .accessibilityLabel("Show reader controls")
+    }
+
     private var isPad: Bool {
         UIDevice.current.userInterfaceIdiom == .pad
     }

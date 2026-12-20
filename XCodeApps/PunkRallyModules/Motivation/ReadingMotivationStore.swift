@@ -100,7 +100,7 @@ final class ReadingMotivationStore {
                 mediaID = String(describing: book.id)
                 progress = fraction
                 switch badge {
-                    case .ebook:
+                    case .ebook, .print:
                         totalUnits = book.pageCountValue.map(Double.init)
                         effectiveRate = nil
                         paceKind = .reading
@@ -120,6 +120,8 @@ final class ReadingMotivationStore {
                 effectiveRate = playbackRate
                 paceKind = .listening
                 paceBasis = "Based on your recent listening pace"
+            case .physical(let book):
+                return PhysicalBookStore.shared.finishProjection(for: book, now: now)
         }
         if paceKind == .listening, let liveSnapshot,
             ReadingMotivationCalculations.audioMediaID(for: liveSnapshot) == mediaID

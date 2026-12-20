@@ -28,10 +28,12 @@ final class SessionTracker {
     private let streakDaysKey = "punkRally.stats.streakDays.v2"
     private let legacyStreakDaysKey = "punkRally.stats.streakDays.v1"
     private let activeSessionKey = "punkRally.stats.activeSession.v1"
+    private let deletedSessionsKey = "punkRally.stats.deletedSessions.v1"
 
     private var sessions: [PRMediaSession] = []
     private var finished: [PRFinishedBook] = []
     private var archivedActivityDays: Set<ReadingMotivationActivityDay> = []
+    private var deletedSessionIDs: Set<UUID> = []
 
     /// Bumped whenever aggregates change so SwiftUI refreshes.
     private(set) var revision: Int = 0
@@ -168,6 +170,141 @@ final class SessionTracker {
         }
     }
 
+    /// Insert or update a completed session (e.g. physical book reading logs or edits).
+    func upsertSession(_ session: PRMediaSession, markFinishedIfComplete: Bool = true) {
+        guard ReadingMotivationCalculations.isRecordableSession(duration: session.durationSeconds) else {
+            return
+        }
+        deletedSessionIDs.remove(session.id)
+        if let idx = sessions.firstIndex(where: { $0.id == session.id }) {
+            sessions[idx] = session
+        } else {
+            sessions.append(session)
+        }
+        if markFinishedIfComplete, let progress = session.endProgress, progress >= 0.95,
+            !finished.contains(where: { $0.mediaID == session.mediaID })
+        {
+            finished.append(
+                PRFinishedBook(
+                    mediaID: session.mediaID,
+                    mediaTitle: session.mediaTitle,
+                    finishedAt: session.endedAt
+                )
+            )
+        }
+        revision &+= 1
+        scheduleSave()
+        StatsSyncCoordinator.shared.scheduleSyncAfterLocalChange()
+        publishAuthoritativeStreakIfNeeded(force: true)
+        Task { await ReadingMotivationStore.shared.refreshNotifications() }
+    }
+
+    /// Delete a previously recorded session and record a sync tombstone so remote
+    /// devices don't resurrect it on the next merge.
+    func deleteSession(id: UUID) {
+        let removed = sessions.contains(where: { $0.id == id })
+        sessions.removeAll { $0.id == id }
+        let insertedTombstone = deletedSessionIDs.insert(id).inserted
+        guard removed || insertedTombstone else { return }
+        revision &+= 1
+        scheduleSave()
+        StatsSyncCoordinator.shared.scheduleSyncAfterLocalChange()
+        publishAuthoritativeStreakIfNeeded(force: true)
+        Task { await ReadingMotivationStore.shared.refreshNotifications() }
+    }
+
+    /// Remove a finished record if a mistaken session deletion or manual status change
+    /// moves a physical book back out of `.finished`.
+    func removeFinished(mediaID: String) {
+        guard finished.contains(where: { $0.mediaID == mediaID }) else { return }
+        finished.removeAll { $0.mediaID == mediaID }
+        revision &+= 1
+        scheduleSave()
+        StatsSyncCoordinator.shared.scheduleSyncAfterLocalChange()
+        Task { await ReadingMotivationStore.shared.refreshNotifications() }
+    }
+
+    /// Reconcile mirrored physical book sessions into the Stats ledger after a remote
+    /// `.inkamp.physical.v1` sync merge without double-counting (matched by session UUID).
+    func reconcilePhysicalSessions(
+        _ physicalSessions: [PhysicalReadingSession],
+        booksByID: [UUID: PhysicalBookRecord]
+    ) {
+        var changed = false
+
+        for item in physicalSessions {
+            let book = booksByID[item.bookID]
+            let isRemoved = item.isDeleted || (book?.isDeleted ?? false)
+            if isRemoved || !ReadingMotivationCalculations.isRecordableSession(duration: item.durationSeconds) {
+                if sessions.contains(where: { $0.id == item.id }) {
+                    sessions.removeAll { $0.id == item.id }
+                    changed = true
+                }
+                if isRemoved && deletedSessionIDs.insert(item.id).inserted {
+                    changed = true
+                }
+                continue
+            }
+
+            guard let book else { continue }
+            let endProgress: Double? = {
+                if let endPage = item.endPage, let total = book.totalPages, total > 0 {
+                    return min(max(Double(endPage) / Double(total), 0), 1)
+                }
+                return nil
+            }()
+            let mirrored = PRMediaSession(
+                id: item.id,
+                kind: .reading,
+                mediaID: book.mediaID,
+                mediaTitle: book.title,
+                startedAt: item.startedAt,
+                endedAt: item.endedAt,
+                durationSeconds: item.durationSeconds,
+                endProgress: endProgress
+            )
+            if deletedSessionIDs.remove(item.id) != nil {
+                changed = true
+            }
+            if let idx = sessions.firstIndex(where: { $0.id == item.id }) {
+                if sessions[idx] != mirrored {
+                    sessions[idx] = mirrored
+                    changed = true
+                }
+            } else {
+                sessions.append(mirrored)
+                changed = true
+            }
+        }
+
+        for book in booksByID.values {
+            if !book.isDeleted && book.status == .finished {
+                if !finished.contains(where: { $0.mediaID == book.mediaID }) {
+                    finished.append(
+                        PRFinishedBook(
+                            mediaID: book.mediaID,
+                            mediaTitle: book.title,
+                            finishedAt: book.finishedAt ?? book.updatedAt
+                        )
+                    )
+                    changed = true
+                }
+            } else if book.isDeleted || book.status != .finished {
+                if finished.contains(where: { $0.mediaID == book.mediaID }) {
+                    finished.removeAll { $0.mediaID == book.mediaID }
+                    changed = true
+                }
+            }
+        }
+
+        guard changed else { return }
+        revision &+= 1
+        persist()
+        publishAuthoritativeStreakIfNeeded(force: true)
+        StatsSyncCoordinator.shared.scheduleSyncAfterLocalChange()
+        Task { await ReadingMotivationStore.shared.refreshNotifications() }
+    }
+
     /// Restart periodic motivation cadence when an active session survives
     /// foreground restore or notification opt-in mid-session.
     func syncMotivationReconcileLoop() {
@@ -205,13 +342,17 @@ final class SessionTracker {
         InkampStatsSyncDocument(
             updatedAt: Date(),
             sessions: sessions.map(Self.toSyncSession),
-            finished: finished.map(Self.toSyncFinished)
+            finished: finished.map(Self.toSyncFinished),
+            deletedSessionIDs: deletedSessionIDs.sorted { $0.uuidString < $1.uuidString }
         )
     }
 
     /// Apply merged remote∪local document. Caller already ran StatsSyncMerge.
     func applyMergedSyncDocument(_ document: InkampStatsSyncDocument) {
-        sessions = document.sessions.map(Self.fromSyncSession)
+        deletedSessionIDs = Set(document.deletedSessionIDs)
+        sessions = document.sessions
+            .filter { !deletedSessionIDs.contains($0.id) }
+            .map(Self.fromSyncSession)
         finished = document.finished.map(Self.fromSyncFinished)
         revision &+= 1
         persist()
@@ -314,6 +455,11 @@ final class SessionTracker {
         {
             finished = decoded
         }
+        if let data = defaults.data(forKey: deletedSessionsKey),
+            let decoded = try? JSONDecoder().decode(Set<UUID>.self, from: data)
+        {
+            deletedSessionIDs = decoded
+        }
         if let data = defaults.data(forKey: streakDaysKey),
             let decoded = try? JSONDecoder().decode(Set<ReadingMotivationActivityDay>.self, from: data)
         {
@@ -371,6 +517,9 @@ final class SessionTracker {
         }
         if let data = try? JSONEncoder().encode(archivedActivityDays) {
             defaults.set(data, forKey: streakDaysKey)
+        }
+        if let data = try? JSONEncoder().encode(deletedSessionIDs) {
+            defaults.set(data, forKey: deletedSessionsKey)
         }
     }
 
