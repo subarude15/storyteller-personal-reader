@@ -1,6 +1,11 @@
 #if os(iOS) || os(macOS)
 import SilveranKit
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+#elseif os(macOS)
+import UniformTypeIdentifiers
+#endif
 
 /// Settings screen for app-wide appearance mode, curated presets, custom themes,
 /// and Home Screen / CarPlay widget palette syncing.
@@ -11,6 +16,11 @@ public struct AppThemesView: View {
     @State private var studioContext: StudioLaunch?
     @State private var renamingTheme: InkAmpCustomAppTheme?
     @State private var renameDraft: String = ""
+    @State private var showingImageImporter = false
+    @State private var generateError: String?
+    #if os(iOS)
+    @State private var photoItem: PhotosPickerItem?
+    #endif
 
     private struct StudioLaunch: Identifiable {
         let id = UUID()
@@ -109,6 +119,21 @@ public struct AppThemesView: View {
                     } label: {
                         Label("From Current Theme", systemImage: "sparkles")
                     }
+                    Button {
+                        launchGeneratedTheme(
+                            AppThemePaletteGenerator.theme(
+                                name: uniqueThemeName(base: "Generated Theme"),
+                                accentHex: themeManager.selectedTheme.light.accent,
+                            ) ?? fallbackGeneratedTheme()
+                        )
+                    } label: {
+                        Label("Generate from Colors", systemImage: "paintpalette")
+                    }
+                    Button {
+                        showingImageImporter = true
+                    } label: {
+                        Label("Generate from Screenshot", systemImage: "photo")
+                    }
                     Divider()
                     ForEach(InkAmpCustomAppTheme.builtInThemes) { preset in
                         Button("Start from \(preset.name)") {
@@ -151,26 +176,107 @@ public struct AppThemesView: View {
         .onAppear {
             themeManager.start()
         }
+        #if os(macOS)
+        .fileImporter(
+            isPresented: $showingImageImporter,
+            allowedContentTypes: [.png, .jpeg, .webP, .heic, .tiff, .gif],
+            allowsMultipleSelection: false,
+        ) { result in
+            applyImportedImage(result)
+        }
+        #endif
+        #if os(iOS)
+        .photosPicker(
+            isPresented: $showingImageImporter,
+            selection: $photoItem,
+            matching: .images,
+        )
+        .onChange(of: photoItem) { _, item in
+            Task { await applyPhotoItem(item) }
+        }
+        #endif
+        .alert(
+            "Could Not Generate Theme",
+            isPresented: Binding(
+                get: { generateError != nil },
+                set: { if !$0 { generateError = nil } },
+            ),
+        ) {
+            Button("OK", role: .cancel) { generateError = nil }
+        } message: {
+            Text(generateError ?? "")
+        }
     }
 
     private func launchNewTheme(startingFrom source: InkAmpCustomAppTheme) {
-        let existingNames = Set(themeManager.allThemes.map(\.name))
         let base = source.isBuiltIn ? "My \(source.name)" : "\(source.name) Copy"
-        var candidate = base
-        var counter = 2
-        while existingNames.contains(candidate) {
-            candidate = "\(base) \(counter)"
-            counter += 1
-        }
         let fresh = InkAmpCustomAppTheme(
             id: UUID().uuidString,
-            name: candidate,
+            name: uniqueThemeName(base: base),
             isBuiltIn: false,
             light: source.light,
             dark: source.dark,
         )
         studioContext = StudioLaunch(theme: fresh, isNew: true)
     }
+
+    private func uniqueThemeName(base: String) -> String {
+        let existingNames = Set(themeManager.allThemes.map(\.name))
+        var candidate = base
+        var counter = 2
+        while existingNames.contains(candidate) {
+            candidate = "\(base) \(counter)"
+            counter += 1
+        }
+        return candidate
+    }
+
+    private func fallbackGeneratedTheme() -> InkAmpCustomAppTheme {
+        AppThemePaletteGenerator.theme(
+            name: uniqueThemeName(base: "Generated Theme"),
+            accent: AppThemePaletteGenerator.fallbackAccent,
+        )
+    }
+
+    private func launchGeneratedTheme(_ theme: InkAmpCustomAppTheme) {
+        studioContext = StudioLaunch(theme: theme, isNew: true)
+    }
+
+    private func applyImageData(_ data: Data) {
+        let name = uniqueThemeName(base: "Generated Theme")
+        guard let generated = AppThemeImageSampler.theme(from: data, name: name) else {
+            generateError = "That image could not be read. Try another screenshot or photo."
+            return
+        }
+        launchGeneratedTheme(generated.theme)
+    }
+
+    #if os(iOS)
+    private func applyPhotoItem(_ item: PhotosPickerItem?) async {
+        guard let item else { return }
+        let data = try? await item.loadTransferable(type: Data.self)
+        await MainActor.run {
+            photoItem = nil
+            if let data {
+                applyImageData(data)
+            } else {
+                generateError = "That image could not be read. Try another screenshot or photo."
+            }
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    private func applyImportedImage(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, let url = urls.first,
+            let data = AppThemeImageSampler.data(from: url)
+        else {
+            generateError = "That image could not be read. Try another screenshot or photo."
+            return
+        }
+        applyImageData(data)
+    }
+    #endif
 
     private func themeRow(_ theme: InkAmpCustomAppTheme, isCustom: Bool) -> some View {
         let isSelected = themeManager.selectedTheme.id == theme.id

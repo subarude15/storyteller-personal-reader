@@ -1,6 +1,11 @@
 #if os(iOS) || os(macOS)
 import SilveranKit
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+#elseif os(macOS)
+import UniformTypeIdentifiers
+#endif
 
 /// Interactive in-app custom theme builder for ink+amp app chrome (Light + Dark variants).
 public struct AppThemeStudioView: View {
@@ -10,6 +15,14 @@ public struct AppThemeStudioView: View {
     @State private var editingDark: Bool
     @State private var activeHexFieldRole: PaletteRole?
     @State private var hexInputText: String = ""
+    @State private var seedAccent: Color
+    @State private var seedSecondary: Color
+    @State private var includeSecondarySeed = false
+    @State private var generateNote: String?
+    @State private var showingImageImporter = false
+    #if os(iOS)
+    @State private var photoItem: PhotosPickerItem?
+    #endif
 
     private let isNewTheme: Bool
     private let onSave: (InkAmpCustomAppTheme) -> Void
@@ -63,6 +76,8 @@ public struct AppThemeStudioView: View {
     ) {
         _draft = State(initialValue: theme)
         _editingDark = State(initialValue: initialDark)
+        _seedAccent = State(initialValue: Color(hex: theme.light.accent) ?? .accentColor)
+        _seedSecondary = State(initialValue: Color(hex: theme.light.secondaryAccent) ?? .secondary)
         self.isNewTheme = isNewTheme
         self.onSave = onSave
     }
@@ -133,6 +148,8 @@ public struct AppThemeStudioView: View {
                         )
                     }
                 }
+
+                generateSection
 
                 Section("Quick Accent Swatches") {
                     HStack(spacing: 10) {
@@ -242,11 +259,135 @@ public struct AppThemeStudioView: View {
             } message: {
                 Text("Enter a 6-digit hex color such as #2563EB.")
             }
+            #if os(macOS)
+            .fileImporter(
+                isPresented: $showingImageImporter,
+                allowedContentTypes: [.png, .jpeg, .webP, .heic, .tiff, .gif],
+                allowsMultipleSelection: false,
+            ) { result in
+                applyImportedImage(result)
+            }
+            #endif
+            #if os(iOS)
+            .onChange(of: photoItem) { _, item in
+                Task { await applyPhotoItem(item) }
+            }
+            #endif
         }
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 620)
         #endif
     }
+
+    // MARK: - Generate
+
+    private var generateSection: some View {
+        Section {
+            ColorPicker("Accent color", selection: $seedAccent, supportsOpacity: false)
+            Toggle("Use a second color", isOn: $includeSecondarySeed)
+            if includeSecondarySeed {
+                ColorPicker("Second color", selection: $seedSecondary, supportsOpacity: false)
+            }
+            Button {
+                generateFromSeedColors()
+            } label: {
+                Label("Generate from Colors", systemImage: "paintpalette")
+            }
+
+            #if os(iOS)
+            PhotosPicker(selection: $photoItem, matching: .images) {
+                Label("Generate from Screenshot or Photo", systemImage: "photo")
+            }
+            #else
+            Button {
+                showingImageImporter = true
+            } label: {
+                Label("Generate from Screenshot or Photo", systemImage: "photo")
+            }
+            #endif
+
+            if let generateNote {
+                Text(generateNote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Generate Cohesive Theme")
+        } footer: {
+            Text("Fills Light and Dark together from one or two colors, or from a screenshot processed on this device. Review the preview, then Save.")
+        }
+    }
+
+    private func generateFromSeedColors() {
+        guard let accentHex = seedAccent.inkAmpHexString(),
+            let accent = CoverRGB8(hex: accentHex)
+        else { return }
+        let secondary: CoverRGB8?
+        if includeSecondarySeed, let hex = seedSecondary.inkAmpHexString() {
+            secondary = CoverRGB8(hex: hex)
+        } else {
+            secondary = nil
+        }
+        applyGeneratedTheme(
+            AppThemePaletteGenerator.theme(
+                name: draft.name,
+                accent: accent,
+                secondary: secondary,
+                id: draft.id,
+            ),
+            note: includeSecondarySeed
+                ? "Generated Light and Dark from two colors."
+                : "Generated Light and Dark from one color.",
+        )
+    }
+
+    private func applyGeneratedTheme(_ theme: InkAmpCustomAppTheme, note: String) {
+        draft.light = theme.light
+        draft.dark = theme.dark
+        seedAccent = Color(hex: theme.light.accent) ?? seedAccent
+        seedSecondary = Color(hex: theme.light.secondaryAccent) ?? seedSecondary
+        generateNote = note
+    }
+
+    private func applyImageData(_ data: Data) {
+        guard let generated = AppThemeImageSampler.theme(from: data, name: draft.name, id: draft.id)
+        else {
+            generateNote = "That image could not be read. Try another screenshot or photo."
+            return
+        }
+        applyGeneratedTheme(
+            generated.theme,
+            note: generated.usedLowColorFallback
+                ? "That image had little color, so a muted accent was used."
+                : "Generated Light and Dark from the image.",
+        )
+    }
+
+    #if os(iOS)
+    private func applyPhotoItem(_ item: PhotosPickerItem?) async {
+        guard let item else { return }
+        let data = try? await item.loadTransferable(type: Data.self)
+        await MainActor.run {
+            if let data {
+                applyImageData(data)
+            } else {
+                generateNote = "That image could not be read. Try another screenshot or photo."
+            }
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    private func applyImportedImage(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, let url = urls.first,
+            let data = AppThemeImageSampler.data(from: url)
+        else {
+            generateNote = "That image could not be read. Try another screenshot or photo."
+            return
+        }
+        applyImageData(data)
+    }
+    #endif
 
     // MARK: - Live Preview
 
