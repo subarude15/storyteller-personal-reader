@@ -44,6 +44,18 @@ struct AppThemePaletteGeneratorTests {
         let darkSurface = try #require(CoverRGB8(hex: theme.dark.surface))
         let darkSecondary = try #require(CoverRGB8(hex: theme.dark.secondaryAccent))
         #expect(CoverTintMath.contrast(darkSecondary, darkSurface) >= 4.5)
+        expectAccentReadable(theme.light, isDark: false, seed: "#2563EB")
+        expectAccentReadable(theme.dark, isDark: true, seed: "#2563EB")
+    }
+
+    @Test func yellowAndBlueSeedsKeepAccentsReadableOnSurfaces() throws {
+        for hex in ["#FFFF00", "#0000FF", "#F0E68C"] {
+            let theme = try #require(AppThemePaletteGenerator.theme(name: hex, accentHex: hex))
+            #expect(!theme.light.contrastReport().hasWarnings)
+            #expect(!theme.dark.contrastReport().hasWarnings)
+            expectAccentReadable(theme.light, isDark: false, seed: hex)
+            expectAccentReadable(theme.dark, isDark: true, seed: hex)
+        }
     }
 
     @Test func twoSeedsKeepTheSecondColorAsSecondaryAccent() throws {
@@ -114,7 +126,32 @@ struct AppThemePaletteGeneratorTests {
             let darkSurface = CoverRGB8(hex: theme.dark.surface) ?? CoverRGB8(red: 0, green: 0, blue: 0)
             let darkSecondary = CoverRGB8(hex: theme.dark.secondaryAccent) ?? CoverRGB8(red: 0, green: 0, blue: 0)
             #expect(CoverTintMath.contrast(darkSecondary, darkSurface) >= 4.5, "Dark secondary \(hex)")
+            expectAccentReadable(theme.light, isDark: false, seed: hex)
+            expectAccentReadable(theme.dark, isDark: true, seed: hex)
         }
+    }
+
+    private func expectAccentReadable(_ palette: AppThemePaletteHex, isDark: Bool, seed: String) {
+        let accent = CoverRGB8(hex: palette.accent) ?? CoverRGB8(red: 0, green: 0, blue: 0)
+        let surfaces = [palette.background, palette.surface, palette.surfaceElevated].map {
+            CoverRGB8(hex: $0) ?? CoverRGB8(red: 0, green: 0, blue: 0)
+        }
+        let labels = (isDark ? [palette.background, palette.surfaceElevated] : [palette.surfaceElevated]).map {
+            CoverRGB8(hex: $0) ?? CoverRGB8(red: 255, green: 255, blue: 255)
+        }
+        for surface in surfaces {
+            #expect(
+                CoverTintMath.contrast(accent, surface) >= 4.5,
+                "\(isDark ? "Dark" : "Light") accent \(seed) contrast \(CoverTintMath.contrast(accent, surface)) on surface",
+            )
+        }
+        for label in labels {
+            #expect(
+                CoverTintMath.contrast(label, accent) >= 4.5,
+                "\(isDark ? "Dark" : "Light") accent \(seed) label contrast \(CoverTintMath.contrast(label, accent))",
+            )
+        }
+        #expect(CoverTintMath.onControl(for: accent) != nil)
     }
 }
 

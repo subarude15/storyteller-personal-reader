@@ -147,8 +147,13 @@ public enum AppThemePaletteGenerator {
             secondaryText = "#565B63"
         }
 
-        let resolvedAccent = accessibleAccent(
-            CoverColorAverager.rgb(groundedOrLifted(accent, isDark: isDark, secondary: false)),
+        let resolvedAccent = readableAccent(
+            accessibleAccent(
+                CoverColorAverager.rgb(groundedOrLifted(accent, isDark: isDark, secondary: false)),
+                isDark: isDark,
+            ),
+            on: [background, surface, elevated],
+            labels: isDark ? [background, elevated] : [elevated],
             isDark: isDark,
         )
         let resolvedSecondary = readableHighlight(
@@ -215,6 +220,59 @@ public enum AppThemePaletteGenerator {
 
         func consider(_ candidate: CoverRGB8) -> Bool {
             let value = CoverTintMath.contrast(candidate, surface)
+            if value > bestContrast {
+                best = candidate
+                bestContrast = value
+            }
+            return value >= target
+        }
+
+        for _ in 0..<40 {
+            brightness = min(max(brightness + brightnessStep, 0.08), 0.98)
+            let candidate = CoverColorAverager.rgb(
+                CoverHSB(hue: seed.hue, saturation: saturation, brightness: brightness)
+            )
+            if consider(candidate) { return candidate }
+        }
+        for _ in 0..<40 {
+            saturation = max(saturation - 0.02, 0)
+            let candidate = CoverColorAverager.rgb(
+                CoverHSB(hue: seed.hue, saturation: saturation, brightness: brightness)
+            )
+            if consider(candidate) { return candidate }
+        }
+        return best
+    }
+
+    /// Keeps the accent readable as text and tint on the app surfaces, and as a
+    /// filled control under the label colors the chrome actually draws.
+    private static func readableAccent(
+        _ rgb: CoverRGB8,
+        on surfaces: [CoverRGB8],
+        labels: [CoverRGB8],
+        isDark: Bool,
+    ) -> CoverRGB8 {
+        let target = 4.5
+        func worstContrast(_ candidate: CoverRGB8) -> Double {
+            let surface = surfaces.map { CoverTintMath.contrast(candidate, $0) }.min() ?? 0
+            let label = labels.map { CoverTintMath.contrast($0, candidate) }.min() ?? 0
+            return min(surface, label)
+        }
+        func acceptable(_ candidate: CoverRGB8) -> Bool {
+            CoverTintMath.onControl(for: candidate) != nil && worstContrast(candidate) >= target
+        }
+        if acceptable(rgb) { return rgb }
+
+        let seed = hsb(of: rgb)
+        let brightnessStep = isDark ? 0.02 : -0.02
+        var best = rgb
+        var bestContrast = worstContrast(rgb)
+        var brightness = seed.brightness
+        var saturation = seed.saturation
+
+        func consider(_ candidate: CoverRGB8) -> Bool {
+            guard CoverTintMath.onControl(for: candidate) != nil else { return false }
+            let value = worstContrast(candidate)
             if value > bestContrast {
                 best = candidate
                 bestContrast = value
