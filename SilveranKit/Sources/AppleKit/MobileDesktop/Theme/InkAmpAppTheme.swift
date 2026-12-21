@@ -8,7 +8,7 @@ import SwiftUI
 ///
 /// Intentionally separate from `ReaderTheme`, which only styles ebook pages and
 /// readaloud highlights. Do not overload ReaderTheme for application chrome.
-public struct InkAmpAppTheme: Equatable {
+public struct InkAmpAppTheme: Equatable, Sendable {
     public let colorScheme: ColorScheme
     public let palette: InkAmpAppPalette
 
@@ -22,8 +22,13 @@ public struct InkAmpAppTheme: Equatable {
         self.palette = InkAmpAppPalette(hex: paletteHex, isDark: colorScheme == .dark)
     }
 
+    /// Chrome views call this for the active palette. It follows the theme saved in
+    /// `AppThemeManager`, including after relaunch once settings have loaded.
+    /// Callers are SwiftUI bodies and token helpers, which run on the main actor.
     public static func resolve(for colorScheme: ColorScheme) -> InkAmpAppTheme {
-        InkAmpAppTheme(colorScheme: colorScheme)
+        MainActor.assumeIsolated {
+            resolve(for: colorScheme, config: AppThemeManager.shared.config)
+        }
     }
 
     public static func resolve(
@@ -60,7 +65,7 @@ public struct InkAmpAppTheme: Equatable {
 
 /// Semantic color roles for app chrome. Default hex brand values come from
 /// `InkAmpBrandPalette` / `InkAmpContinueWidgetPalette`.
-public struct InkAmpAppPalette: Equatable {
+public struct InkAmpAppPalette: Equatable, Sendable {
     public let background: Color
     public let surface: Color
     public let surfaceElevated: Color
