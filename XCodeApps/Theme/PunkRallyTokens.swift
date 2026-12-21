@@ -17,9 +17,11 @@ public enum PunkRallyTheme {
 
     /// Shared brand accents for chips / status.
     public enum Accent {
-        /// Default light-scheme primary (Carmin). Prefer `primary(for:)` when
-        /// the active color scheme is known.
-        public static let primary = InkAmpAppTheme.resolve(for: .light).accent
+        /// Default light-scheme primary. Prefer `primary(for:)` when the active
+        /// color scheme is known. Computed so a theme change is not cached.
+        public static var primary: Color {
+            InkAmpAppTheme.resolve(for: .light).accent
+        }
 
         public static func primary(for scheme: ColorScheme) -> Color {
             InkAmpAppTheme.resolve(for: scheme).accent
@@ -29,8 +31,10 @@ public enum PunkRallyTheme {
         public static let success = Color(red: 0.239, green: 0.863, blue: 0.592)
         /// Gold — badges, sync indicators (kept subtle; not a brand primary)
         public static let gold = Color(red: 0.882, green: 0.706, blue: 0.431)
-        /// Danger / error — Carmin family
-        public static let danger = InkAmpAppTheme.resolve(for: .light).destructive
+        /// Danger / error for the active light palette.
+        public static var danger: Color {
+            InkAmpAppTheme.resolve(for: .light).destructive
+        }
     }
 
     /// Chrome palette adaptors for system light and dark modes (InkAmpAppTheme).

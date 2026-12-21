@@ -51,6 +51,7 @@ struct InkAmpAppThemeTests {
         #expect(hex.secondaryText == InkAmpContinueWidgetPalette.Dark.secondaryText)
     }
 
+    @MainActor
     @Test func themeSelectionFollowsColorScheme() {
         let light = InkAmpAppTheme.resolve(for: .light)
         let dark = InkAmpAppTheme.resolve(for: .dark)
@@ -264,5 +265,18 @@ struct InkAmpAppThemeTests {
         )
         #expect(!fallback.isCustomTheme)
         #expect(fallback.accent == InkAmpBrandPalette.tangerine)
+    }
+
+    @MainActor
+    @Test func resolveUsesTheSelectedAppTheme() {
+        let manager = AppThemeManager.shared
+        manager.resetToClassic()
+        defer { manager.resetToClassic() }
+
+        manager.selectTheme(id: InkAmpCustomAppTheme.midnightOLED.id)
+        let expected = manager.theme(for: .light)
+        let resolved = InkAmpAppTheme.resolve(for: .light)
+        #expect(resolved == expected)
+        #expect(resolved != InkAmpAppTheme(colorScheme: .light))
     }
 }
