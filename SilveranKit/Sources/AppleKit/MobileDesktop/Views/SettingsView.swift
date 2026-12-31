@@ -476,10 +476,12 @@ extension SettingsView {
 
             Section {
                 StatsLastSyncSettingsRow()
+                PhysicalBookLastSyncSettingsRow()
                 YouTubePlayheadLastSyncSettingsRow()
                 PodcastSyncLastSyncSettingsRow()
                 Button {
                     NotificationCenter.default.post(name: .punkRallyRetryStatsSync, object: nil)
+                    NotificationCenter.default.post(name: .punkRallyRetryPhysicalSync, object: nil)
                     NotificationCenter.default.post(
                         name: .punkRallyRetryYouTubePlayheadSync,
                         object: nil
@@ -492,7 +494,7 @@ extension SettingsView {
                 Text("Sync")
             } footer: {
                 Text(
-                    "Stats, podcast subscriptions, and playheads sync across your devices when Storyteller is signed in. Downloads stay on each device. Tap any row to retry."
+                    "Stats, print books, podcast subscriptions, and playheads sync across your devices when Storyteller is signed in. Downloads stay on each device. Tap any row to retry."
                 )
             }
 
@@ -631,6 +633,7 @@ extension SettingsView {
 
 private struct PlayerAppearanceSettingsSection: View {
     @AppStorage(CoverTintSettings.enabledKey) private var coverTintEnabled = CoverTintSettings.defaultEnabled
+    @AppStorage(LockScreenControlsPreference.userDefaultsKey) private var lockScreenSeekEnabled = false
     private var themeManager = AppThemeManager.shared
 
     var body: some View {
@@ -662,6 +665,17 @@ private struct PlayerAppearanceSettingsSection: View {
             Text("Player")
         } footer: {
             Text("Uses the cover's color for player controls. Increase Contrast always uses the app accent. System Now Playing controls appear on the Lock Screen, Dynamic Island, and CarPlay while listening.")
+        }
+
+        Section {
+            Toggle("Lock Screen Skip & Scrub Controls", isOn: $lockScreenSeekEnabled)
+                .onChange(of: lockScreenSeekEnabled) { _, _ in
+                    Task { await AudioSessionActor.shared.reconfigureNowPlayingCommands() }
+                }
+        } header: {
+            Text("Lock Screen")
+        } footer: {
+            Text("Skip forward/back and timeline scrubbing on the Lock Screen and Control Center are off by default so accidental touches while paused don't lose your place.")
         }
     }
 }

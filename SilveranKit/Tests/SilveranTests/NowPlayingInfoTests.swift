@@ -63,3 +63,17 @@ import Testing
     #expect(book.chapterNumber == 4)
     #expect(book.chapterCount == 30)
 }
+
+@Test func lockScreenControlsPreferenceDefaultsOffAndToggles() throws {
+    let suiteName = "LockScreenControlsPreferenceTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    #expect(!LockScreenControlsPreference.isSeekAndSkipEnabled(in: defaults))
+
+    LockScreenControlsPreference.setSeekAndSkipEnabled(true, in: defaults)
+    #expect(LockScreenControlsPreference.isSeekAndSkipEnabled(in: defaults))
+
+    LockScreenControlsPreference.setSeekAndSkipEnabled(false, in: defaults)
+    #expect(!LockScreenControlsPreference.isSeekAndSkipEnabled(in: defaults))
+}

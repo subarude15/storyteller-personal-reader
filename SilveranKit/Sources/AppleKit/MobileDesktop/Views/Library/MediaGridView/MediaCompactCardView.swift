@@ -32,6 +32,7 @@ struct MediaCompactCardView: View {
     private var availableMediaColor: Color { palette.mutedAccent }
         #if os(iOS)
         @Environment(\.mediaNavigationPath) private var mediaNavigationPath
+        @Environment(\.searchAndLinkBookAction) private var searchAndLinkBookAction
         @Environment(\.editMetadataAction) private var editMetadataAction
         @Environment(\.mediaGridTapOpensPlayer) private var mediaGridTapOpensPlayer
         @State private var pendingDetailsNavigation = false
@@ -293,6 +294,14 @@ struct MediaCompactCardView: View {
             handleDetailsNavigation()
         } label: {
             Label("View Details", systemImage: "info.circle")
+        }
+
+        if mediaViewModel.isServerBook(item.id), let searchAndLinkBookAction {
+            Button {
+                searchAndLinkBookAction(item.id)
+            } label: {
+                Label("Search & Link Details…", systemImage: "magnifyingglass")
+            }
         }
 
         if let editMetadataAction {

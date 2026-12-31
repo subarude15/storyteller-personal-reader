@@ -2448,16 +2448,29 @@ public actor AudioSessionActor {
         if let currentKind { await configureNowPlayingCommands(for: currentKind) }
     }
 
+    /// Re-applies Now Playing remote command configuration and metadata for the active session
+    /// (e.g. after toggling Lock Screen skip & scrub controls in Settings).
+    public func reconfigureNowPlayingCommands() async {
+        guard let currentKind else { return }
+        await configureNowPlayingCommands(for: currentKind)
+        await refreshNowPlayingForCurrentKind()
+    }
+
     private func configureNowPlayingCommands(for kind: AudioSessionKind) async {
         guard let presenter = SilveranPlatform.nowPlaying else { return }
+        #if os(iOS)
+        let seekAndSkipEnabled = LockScreenControlsPreference.isSeekAndSkipEnabled
+        #else
+        let seekAndSkipEnabled = true
+        #endif
         let supportsChangePlaybackPosition: Bool
         switch kind {
             case .audiobook, .podcast:
-                supportsChangePlaybackPosition = true
+                supportsChangePlaybackPosition = seekAndSkipEnabled
             case .readaloud:
                 supportsChangePlaybackPosition = false
         }
-        let skip = remoteSkipInterval
+        let skip: TimeInterval = seekAndSkipEnabled ? remoteSkipInterval : 0
         await presenter.configureCommands(
             skipForwardInterval: skip,
             skipBackwardInterval: skip,
@@ -2521,6 +2534,9 @@ public actor AudioSessionActor {
             case .pause:
                 try? await transport(.pause)
             case .skipForward(let interval):
+                #if os(iOS)
+                guard LockScreenControlsPreference.isSeekAndSkipEnabled else { return }
+                #endif
                 switch currentKind {
                     case .audiobook:
                         await AudiobookActor.shared.skipForward(interval)
@@ -2533,6 +2549,9 @@ public actor AudioSessionActor {
                         break
                 }
             case .skipBackward(let interval):
+                #if os(iOS)
+                guard LockScreenControlsPreference.isSeekAndSkipEnabled else { return }
+                #endif
                 switch currentKind {
                     case .audiobook:
                         await AudiobookActor.shared.skipBackward(interval)
@@ -2545,6 +2564,9 @@ public actor AudioSessionActor {
                         break
                 }
             case .changePlaybackPosition(let position):
+                #if os(iOS)
+                guard LockScreenControlsPreference.isSeekAndSkipEnabled else { return }
+                #endif
                 if case .audiobook = currentKind {
                     await AudiobookActor.shared.seekWithinCurrentChapter(to: position)
                     await markRemoteSeekAndPersist(reason: .userDraggedSeekBar)

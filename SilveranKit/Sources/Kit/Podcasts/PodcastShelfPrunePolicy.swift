@@ -58,6 +58,7 @@ public struct PodcastDownloadRecord: Identifiable, Codable, Equatable, Sendable 
     public let episodeID: String
     public var title: String
     public var showTitle: String?
+    public var coverURL: URL?
     public var feedURL: URL?
     public var remoteAudioURL: URL?
     public var localFileName: String
@@ -79,6 +80,7 @@ public struct PodcastDownloadRecord: Identifiable, Codable, Equatable, Sendable 
         episodeID: String,
         title: String,
         showTitle: String? = nil,
+        coverURL: URL? = nil,
         feedURL: URL? = nil,
         remoteAudioURL: URL? = nil,
         localFileName: String,
@@ -96,6 +98,7 @@ public struct PodcastDownloadRecord: Identifiable, Codable, Equatable, Sendable 
         self.episodeID = episodeID
         self.title = title
         self.showTitle = showTitle
+        self.coverURL = coverURL
         self.feedURL = feedURL
         self.remoteAudioURL = remoteAudioURL
         self.localFileName = localFileName
@@ -123,7 +126,7 @@ public struct PodcastDownloadRecord: Identifiable, Codable, Equatable, Sendable 
     }
 
     enum CodingKeys: String, CodingKey {
-        case episodeID, title, showTitle, feedURL, remoteAudioURL, localFileName
+        case episodeID, title, showTitle, coverURL, feedURL, remoteAudioURL, localFileName
         case downloadedAt, lastPlayedAt, durationSeconds, positionSeconds
         case isFinished, isPinned, byteSize, adStripState, cleanLocalFileName, wantsClean
     }
@@ -133,6 +136,7 @@ public struct PodcastDownloadRecord: Identifiable, Codable, Equatable, Sendable 
         episodeID = try c.decode(String.self, forKey: .episodeID)
         title = try c.decode(String.self, forKey: .title)
         showTitle = try c.decodeIfPresent(String.self, forKey: .showTitle)
+        coverURL = try c.decodeIfPresent(URL.self, forKey: .coverURL)
         feedURL = try c.decodeIfPresent(URL.self, forKey: .feedURL)
         remoteAudioURL = try c.decodeIfPresent(URL.self, forKey: .remoteAudioURL)
         localFileName = try c.decode(String.self, forKey: .localFileName)

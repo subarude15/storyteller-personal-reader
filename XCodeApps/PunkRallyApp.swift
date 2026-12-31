@@ -605,6 +605,10 @@ private struct HomeTabView: View {
     @State private var liveAudioObserverID: UUID?
     @State private var statsTick = 0
     @State private var mediumPickerItem: HomeMixedItem? = nil
+    @State private var detailStorytellerItem: HomeStorytellerSheetItem? = nil
+    @State private var searchAndLinkStorytellerBook: BookMetadata? = nil
+    @State private var detailPhysicalBook: PhysicalBookRecord? = nil
+    @State private var searchAndLinkPhysicalBook: PhysicalBookRecord? = nil
     @State private var homeOpenGeneration: UInt64 = 0
 
     /// Media a Home item actually has, in a stable pick order (readaloud, audiobook, ebook).
@@ -901,6 +905,14 @@ private struct HomeTabView: View {
         .punkRallySheets(
             showSettings: $showSettings,
             showOfflineSheet: $showOfflineSheet
+        )
+        .modifier(
+            HomeBookModalsModifier(
+                detailStorytellerItem: $detailStorytellerItem,
+                searchAndLinkStorytellerBook: $searchAndLinkStorytellerBook,
+                detailPhysicalBook: $detailPhysicalBook,
+                searchAndLinkPhysicalBook: $searchAndLinkPhysicalBook
+            )
         )
     }
 
@@ -1271,13 +1283,51 @@ private struct HomeTabView: View {
                 Label("Choose Format…", systemImage: "rectangle.stack")
             }
         }
-        if case .book(let book, _, _, _) = item {
-            Button {
-                mediaViewModel?.pendingOpenBookID = book.id
-                NotificationCenter.default.post(name: .silveranShowLibrary, object: nil)
-            } label: {
-                Label("View in Library", systemImage: "books.vertical")
-            }
+        switch item {
+            case .book(let book, _, _, let badge):
+                Button {
+                    detailStorytellerItem = HomeStorytellerSheetItem(
+                        book: book,
+                        mediaKind: badge == .audiobook ? .audiobook : .ebook
+                    )
+                } label: {
+                    Label("View Book Details", systemImage: "info.circle")
+                }
+                if mediaViewModel?.isServerBook(book.id) == true {
+                    Button {
+                        searchAndLinkStorytellerBook = book
+                    } label: {
+                        Label("Search & Link Details…", systemImage: "magnifyingglass")
+                    }
+                }
+                Button {
+                    mediaViewModel?.pendingOpenBookID = book.id
+                    NotificationCenter.default.post(name: .silveranShowLibrary, object: nil)
+                } label: {
+                    Label("View in Library", systemImage: "books.vertical")
+                }
+            case .physical(let book):
+                Button {
+                    NotificationCenter.default.post(
+                        name: .punkRallyOpenPhysicalLog,
+                        object: nil,
+                        userInfo: ["bookID": book.id, "mode": "timer"]
+                    )
+                } label: {
+                    Label("Start Timer", systemImage: "timer")
+                }
+                Button {
+                    detailPhysicalBook = book
+                } label: {
+                    Label("View Book Details", systemImage: "info.circle")
+                }
+                Button {
+                    searchAndLinkPhysicalBook = book
+                } label: {
+                    Label("Search & Link Details…", systemImage: "magnifyingglass")
+                }
+            case .podcast:
+                EmptyView()
         }
     }
 
@@ -1780,6 +1830,51 @@ private struct HomeTabView: View {
     }
 }
 
+private struct HomeStorytellerSheetItem: Identifiable {
+    let id: BookID
+    let book: BookMetadata
+    let mediaKind: MediaKind
+
+    init(book: BookMetadata, mediaKind: MediaKind) {
+        self.id = book.id
+        self.book = book
+        self.mediaKind = mediaKind
+    }
+}
+
+private struct HomeBookModalsModifier: ViewModifier {
+    @Binding var detailStorytellerItem: HomeStorytellerSheetItem?
+    @Binding var searchAndLinkStorytellerBook: BookMetadata?
+    @Binding var detailPhysicalBook: PhysicalBookRecord?
+    @Binding var searchAndLinkPhysicalBook: PhysicalBookRecord?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $detailStorytellerItem) { entry in
+                PunkRallyBookDetailSheet(book: entry.book, mediaKind: entry.mediaKind)
+            }
+            .sheet(item: $searchAndLinkStorytellerBook) { book in
+                PunkRallyBookSearchAndLinkSheet(bookID: book.id)
+            }
+            .sheet(item: $detailPhysicalBook) { book in
+                NavigationStack {
+                    PhysicalBookDetailView(bookID: book.id)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("Done") {
+                                    detailPhysicalBook = nil
+                                }
+                            }
+                        }
+                }
+                .punkRallyMiniPlayerInset()
+            }
+            .sheet(item: $searchAndLinkPhysicalBook) { book in
+                LinkPhysicalBookMetadataSheet(book: book)
+            }
+    }
+}
+
 /// Cover for a mixed Home item — Storyteller cover via MediaViewModel, or podcast artwork URL.
 private struct HomeMixedCoverView: View {
     let item: HomeMixedItem?
@@ -1805,6 +1900,19 @@ private struct HomeMixedCoverView: View {
                 case nil:
                     Image(systemName: "books.vertical")
                         .foregroundStyle(Color.white.opacity(0.72))
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let progress = item?.progress, progress > 0.005, progress < 1 {
+                let clamped = min(max(progress, 0), 1)
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.black.opacity(0.38))
+                    Rectangle()
+                        .fill(chrome.accent)
+                        .frame(width: max(3, width * clamped))
+                }
+                .frame(width: width, height: 3)
             }
         }
         .frame(width: width, height: height)

@@ -78,11 +78,16 @@ public struct PhysicalBookRecord: Identifiable, Codable, Equatable, Sendable, Ha
 
     public var id: UUID
     public var title: String
+    public var subtitle: String?
     public var authors: [String]
     public var coverURL: String?
     public var isbn: String?
     public var openLibraryKey: String?
     public var hardcoverID: Int?
+    public var bookDescription: String?
+    public var seriesName: String?
+    public var seriesPosition: String?
+    public var publishYear: Int?
     public var totalPages: Int?
     public var currentPage: Int
     public var status: PhysicalBookStatus
@@ -95,11 +100,16 @@ public struct PhysicalBookRecord: Identifiable, Codable, Equatable, Sendable, Ha
     public init(
         id: UUID = UUID(),
         title: String,
+        subtitle: String? = nil,
         authors: [String] = [],
         coverURL: String? = nil,
         isbn: String? = nil,
         openLibraryKey: String? = nil,
         hardcoverID: Int? = nil,
+        bookDescription: String? = nil,
+        seriesName: String? = nil,
+        seriesPosition: String? = nil,
+        publishYear: Int? = nil,
         totalPages: Int? = nil,
         currentPage: Int = 0,
         status: PhysicalBookStatus = .reading,
@@ -111,11 +121,16 @@ public struct PhysicalBookRecord: Identifiable, Codable, Equatable, Sendable, Ha
     ) {
         self.id = id
         self.title = title
+        self.subtitle = subtitle
         self.authors = authors
         self.coverURL = coverURL
         self.isbn = isbn
         self.openLibraryKey = openLibraryKey
         self.hardcoverID = hardcoverID
+        self.bookDescription = bookDescription
+        self.seriesName = seriesName
+        self.seriesPosition = seriesPosition
+        self.publishYear = publishYear
         self.totalPages = totalPages
         self.currentPage = max(0, currentPage)
         self.status = status
@@ -139,6 +154,18 @@ public struct PhysicalBookRecord: Identifiable, Codable, Equatable, Sendable, Ha
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         return cleaned.isEmpty ? nil : cleaned.joined(separator: ", ")
+    }
+
+    public var seriesDisplay: String? {
+        guard let trimmedName = seriesName?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !trimmedName.isEmpty
+        else { return nil }
+        if let trimmedPos = seriesPosition?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !trimmedPos.isEmpty
+        {
+            return "\(trimmedName) #\(trimmedPos)"
+        }
+        return trimmedName
     }
 
     public var progressFraction: Double {

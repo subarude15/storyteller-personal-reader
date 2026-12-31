@@ -188,7 +188,7 @@ public enum HomeMixedQueue {
                 episodeID: record.episodeID,
                 title: record.title,
                 showTitle: record.showTitle,
-                coverURL: nil,
+                coverURL: record.coverURL,
                 audioURL: remote,
                 durationSeconds: record.durationSeconds,
                 feedURL: record.feedURL,

@@ -102,11 +102,16 @@ final class PhysicalBookStore {
     @discardableResult
     func addBook(
         title: String,
+        subtitle: String? = nil,
         authors: [String] = [],
         coverURL: String? = nil,
         isbn: String? = nil,
         openLibraryKey: String? = nil,
         hardcoverID: Int? = nil,
+        bookDescription: String? = nil,
+        seriesName: String? = nil,
+        seriesPosition: String? = nil,
+        publishYear: Int? = nil,
         totalPages: Int? = nil,
         currentPage: Int = 0,
         status: PhysicalBookStatus = .reading,
@@ -129,11 +134,16 @@ final class PhysicalBookStore {
 
         let record = PhysicalBookRecord(
             title: cleanedTitle.isEmpty ? "Untitled Book" : cleanedTitle,
+            subtitle: Self.trimmedNonEmpty(subtitle),
             authors: cleanedAuthors,
-            coverURL: coverURL,
-            isbn: isbn,
-            openLibraryKey: openLibraryKey,
+            coverURL: Self.trimmedNonEmpty(coverURL),
+            isbn: Self.trimmedNonEmpty(isbn),
+            openLibraryKey: Self.trimmedNonEmpty(openLibraryKey),
             hardcoverID: hardcoverID,
+            bookDescription: Self.trimmedNonEmpty(bookDescription),
+            seriesName: Self.trimmedNonEmpty(seriesName),
+            seriesPosition: Self.trimmedNonEmpty(seriesPosition),
+            publishYear: publishYear,
             totalPages: normalizedTotal,
             currentPage: clampedCurrent,
             status: status,
@@ -153,7 +163,16 @@ final class PhysicalBookStore {
     func updateBook(
         id: UUID,
         title: String? = nil,
+        subtitle: String?? = nil,
         authors: [String]? = nil,
+        coverURL: String?? = nil,
+        isbn: String?? = nil,
+        openLibraryKey: String?? = nil,
+        hardcoverID: Int?? = nil,
+        bookDescription: String?? = nil,
+        seriesName: String?? = nil,
+        seriesPosition: String?? = nil,
+        publishYear: Int?? = nil,
         totalPages: Int?? = nil,
         currentPage: Int? = nil,
         status: PhysicalBookStatus? = nil,
@@ -165,10 +184,37 @@ final class PhysicalBookStore {
             let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { book.title = trimmed }
         }
+        if let subtitle {
+            book.subtitle = Self.trimmedNonEmpty(subtitle)
+        }
         if let authors {
             book.authors = authors
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
+        }
+        if let coverURL {
+            book.coverURL = Self.trimmedNonEmpty(coverURL)
+        }
+        if let isbn {
+            book.isbn = Self.trimmedNonEmpty(isbn)
+        }
+        if let openLibraryKey {
+            book.openLibraryKey = Self.trimmedNonEmpty(openLibraryKey)
+        }
+        if let hardcoverID {
+            book.hardcoverID = hardcoverID
+        }
+        if let bookDescription {
+            book.bookDescription = Self.trimmedNonEmpty(bookDescription)
+        }
+        if let seriesName {
+            book.seriesName = Self.trimmedNonEmpty(seriesName)
+        }
+        if let seriesPosition {
+            book.seriesPosition = Self.trimmedNonEmpty(seriesPosition)
+        }
+        if let publishYear {
+            book.publishYear = publishYear
         }
         if let totalPages {
             book.totalPages = totalPages.flatMap { $0 > 0 ? $0 : nil }
@@ -190,7 +236,11 @@ final class PhysicalBookStore {
             } else {
                 book.finishedAt = nil
             }
-        } else if let total = book.totalPages, total > 0, book.currentPage >= total {
+        } else if totalPages != nil || currentPage != nil,
+            let total = book.totalPages,
+            total > 0,
+            book.currentPage >= total
+        {
             book.currentPage = total
             if book.status == .reading {
                 book.status = .finished
@@ -207,6 +257,13 @@ final class PhysicalBookStore {
             SessionTracker.shared.removeFinished(mediaID: book.mediaID)
         }
         commitChange()
+    }
+
+    private static func trimmedNonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !trimmed.isEmpty
+        else { return nil }
+        return trimmed
     }
 
     func deleteBook(id: UUID, now: Date = Date()) {

@@ -517,12 +517,13 @@ public struct PunkRallyShelfView: View {
     @State private var searchText = ""
     @State private var showSettings = false
     @State private var showOfflineSheet = false
+    @State private var navigationPath = NavigationPath()
     @State private var downloadStore = PodcastDownloadStore.shared
 
     public init() {}
 
     public var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             VStack(spacing: 0) {
                 Picker("Shelf section", selection: $segment) {
                     ForEach(ShelfSegment.allCases) { value in
@@ -563,11 +564,16 @@ public struct PunkRallyShelfView: View {
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: segment == .books ? "Search downloaded books" : "Search downloaded podcasts"
             )
+            .onChange(of: segment) { _, _ in
+                navigationPath = NavigationPath()
+            }
             .libraryNavigationDestinations(
                 showSettings: $showSettings,
                 showOfflineSheet: $showOfflineSheet
             )
         }
+        .environment(\.mediaNavigationPath, $navigationPath)
+        .modifier(PunkRallyMetadataEditingModifier())
         .punkRallySheets(
             showSettings: $showSettings,
             showOfflineSheet: $showOfflineSheet
@@ -659,17 +665,26 @@ private struct PodcastShelfDownloadRow: View {
     var body: some View {
         HStack(spacing: 12) {
             ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.secondary.opacity(0.12))
-                    .frame(width: 52, height: 52)
-                    .overlay(
-                        Image(systemName: "mic.fill")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                    )
+                Group {
+                    if let url = record.coverURL {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                                case .success(let image):
+                                    image.resizable().scaledToFill()
+                                default:
+                                    podcastPlaceholder
+                            }
+                        }
+                    } else {
+                        podcastPlaceholder
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.caption2)
                     .foregroundStyle(.blue)
+                    .background(Circle().fill(Color(uiColor: .systemBackground)).padding(1))
                     .padding(3)
             }
 
@@ -751,6 +766,16 @@ private struct PodcastShelfDownloadRow: View {
         }
     }
 
+    private var podcastPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(Color.secondary.opacity(0.12))
+            .overlay(
+                Image(systemName: "mic.fill")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            )
+    }
+
     private func shelfQueueItem(from record: PodcastDownloadRecord) -> PodcastPlaybackQueueItem? {
         guard let audio = store.localAudioURL(for: record.episodeID) ?? record.remoteAudioURL else {
             return nil
@@ -761,7 +786,7 @@ private struct PodcastShelfDownloadRow: View {
             showTitle: record.showTitle,
             audioURL: audio,
             durationSeconds: record.durationSeconds,
-            coverURL: nil,
+            coverURL: record.coverURL,
             feedURL: record.feedURL,
             mediaKindRaw: "audio"
         )
@@ -788,6 +813,9 @@ private struct PodcastShelfDownloadRow: View {
         userInfo["showTitle"] = record.showTitle
         if let duration = record.durationSeconds {
             userInfo["durationSeconds"] = duration
+        }
+        if let coverURL = record.coverURL {
+            userInfo["coverURL"] = coverURL
         }
         NotificationCenter.default.post(
             name: .punkRallyPlayPodcastEpisode,
@@ -918,10 +946,222 @@ public struct PunkRallyLibraryView: View {
                 showOfflineSheet: $showOfflineSheet
             )
         }
+        .environment(\.mediaNavigationPath, $navigationPath)
+        .modifier(PunkRallyMetadataEditingModifier())
         .punkRallySheets(
             showSettings: $showSettings,
             showOfflineSheet: $showOfflineSheet
         )
+    }
+}
+
+private struct SearchAndLinkTarget: Identifiable {
+    let id: BookID
+}
+
+private struct PunkRallyMetadataEditingModifier: ViewModifier {
+    @Environment(MediaViewModel.self) private var mediaViewModel
+    @State private var searchAndLinkTarget: SearchAndLinkTarget?
+    @State private var metadataEditorData: MetadataEditorData?
+    @State private var metadataEditorHasUnsavedChanges = false
+    @State private var showMetadataEditorCloseWarning = false
+    @State private var showMetadataPermissionError = false
+    @State private var metadataPermissionErrorMessage = ""
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.searchAndLinkBookAction) { bookID in
+                handleSearchAndLink(bookID: bookID)
+            }
+            .environment(\.editMetadataAction) { bookIds in
+                handleEditMetadata(bookIds: bookIds)
+            }
+            .sheet(item: $searchAndLinkTarget) { target in
+                BookSearchAndLinkSheet(bookID: target.id)
+                    .environment(mediaViewModel)
+            }
+            .fullScreenCover(
+                item: $metadataEditorData,
+                onDismiss: {
+                    metadataEditorData = nil
+                    metadataEditorHasUnsavedChanges = false
+                }
+            ) { data in
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Edit Metadata")
+                            .font(.headline)
+                        Spacer()
+                        Button("Done") {
+                            closeMetadataEditor()
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+
+                    Divider()
+
+                    MetadataEditorView(
+                        initialBookIds: data.bookIds,
+                        hasUnsavedChanges: $metadataEditorHasUnsavedChanges
+                    )
+                    .environment(mediaViewModel)
+                }
+                .interactiveDismissDisabled(metadataEditorHasUnsavedChanges)
+                .alert(
+                    "Discard unsaved metadata changes?",
+                    isPresented: $showMetadataEditorCloseWarning
+                ) {
+                    Button("Discard Changes", role: .destructive) {
+                        metadataEditorHasUnsavedChanges = false
+                        metadataEditorData = nil
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Closing the metadata editor will lose any unsaved changes.")
+                }
+            }
+            .alert("Edit Metadata", isPresented: $showMetadataPermissionError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(metadataPermissionErrorMessage)
+            }
+    }
+
+    private func closeMetadataEditor() {
+        if metadataEditorHasUnsavedChanges {
+            showMetadataEditorCloseWarning = true
+        } else {
+            metadataEditorData = nil
+        }
+    }
+
+    private func handleSearchAndLink(bookID: BookID) {
+        if mediaViewModel.isLocalStandaloneBook(bookID) {
+            metadataPermissionErrorMessage =
+                "Linking metadata for local books is not supported yet."
+            showMetadataPermissionError = true
+            return
+        }
+        Task {
+            let sourceIDs = mediaViewModel.sourceIDs(for: [bookID])
+            let result = await checkMetadataEditPermission(sourceIDs: sourceIDs)
+            await MainActor.run {
+                switch result {
+                    case .allowed:
+                        searchAndLinkTarget = SearchAndLinkTarget(id: bookID)
+                    case .denied:
+                        metadataPermissionErrorMessage =
+                            "Your account does not have permission to edit metadata on this server."
+                        showMetadataPermissionError = true
+                    case .error(let message):
+                        metadataPermissionErrorMessage =
+                            "Could not verify server permissions: \(message)"
+                        showMetadataPermissionError = true
+                }
+            }
+        }
+    }
+
+    private func handleEditMetadata(bookIds: [BookID]) {
+        if bookIds.contains(where: { mediaViewModel.isLocalStandaloneBook($0) }) {
+            metadataPermissionErrorMessage =
+                "Editing metadata for local books is not supported yet."
+            showMetadataPermissionError = true
+            return
+        }
+        Task {
+            let sourceIDs = mediaViewModel.sourceIDs(for: bookIds)
+            let result = await checkMetadataEditPermission(sourceIDs: sourceIDs)
+            await MainActor.run {
+                switch result {
+                    case .allowed:
+                        Task {
+                            await Task.yield()
+                            metadataEditorData = MetadataEditorData(bookIds: bookIds)
+                        }
+                    case .denied:
+                        metadataPermissionErrorMessage =
+                            "Your account does not have permission to edit metadata on this server."
+                        showMetadataPermissionError = true
+                    case .error(let message):
+                        metadataPermissionErrorMessage =
+                            "Could not verify server permissions: \(message)"
+                        showMetadataPermissionError = true
+                }
+            }
+        }
+    }
+
+    private func checkMetadataEditPermission(sourceIDs: [BookSourceID]) async
+        -> StorytellerActor.PermissionCheckResult
+    {
+        for sourceID in sourceIDs {
+            let result = await BookServiceActor.shared.checkBookUpdatePermission(
+                sourceID: sourceID
+            )
+            switch result {
+                case .allowed: continue
+                case .denied, .error: return result
+            }
+        }
+        return .allowed
+    }
+}
+
+/// Public modal sheet displaying Storyteller book details (`iOSBookDetailView`)
+/// with Search & Link and Edit Metadata actions wired up.
+public struct PunkRallyBookDetailSheet: View {
+    public let book: BookMetadata
+    public let mediaKind: MediaKind
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var navigationPath = NavigationPath()
+    @State private var showSettings = false
+    @State private var showOfflineSheet = false
+
+    public init(book: BookMetadata, mediaKind: MediaKind = .ebook) {
+        self.book = book
+        self.mediaKind = mediaKind
+    }
+
+    public var body: some View {
+        NavigationStack(path: $navigationPath) {
+            iOSBookDetailView(item: book, mediaKind: mediaKind)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+                .libraryNavigationDestinations(
+                    showSettings: $showSettings,
+                    showOfflineSheet: $showOfflineSheet
+                )
+        }
+        .environment(\.mediaNavigationPath, $navigationPath)
+        .modifier(PunkRallyMetadataEditingModifier())
+        .punkRallySheets(
+            showSettings: $showSettings,
+            showOfflineSheet: $showOfflineSheet
+        )
+        .punkRallyMiniPlayerInset()
+    }
+}
+
+/// Public modal sheet for Search & Link on a Storyteller library book.
+public struct PunkRallyBookSearchAndLinkSheet: View {
+    public let bookID: BookID
+
+    @Environment(MediaViewModel.self) private var mediaViewModel
+
+    public init(bookID: BookID) {
+        self.bookID = bookID
+    }
+
+    public var body: some View {
+        BookSearchAndLinkSheet(bookID: bookID)
+            .environment(mediaViewModel)
     }
 }
 

@@ -72,6 +72,8 @@ public final class MediaNowPlayingPresenter: NowPlayingPresenting {
 
         commandCenter.nextTrackCommand.isEnabled = false
         commandCenter.previousTrackCommand.isEnabled = false
+        commandCenter.seekForwardCommand.isEnabled = false
+        commandCenter.seekBackwardCommand.isEnabled = false
 
         commandCenter.playCommand.isEnabled = true
         commandCenter.playCommand.addTarget { _ in
@@ -91,22 +93,30 @@ public final class MediaNowPlayingPresenter: NowPlayingPresenting {
             return .success
         }
 
-        commandCenter.skipForwardCommand.isEnabled = true
-        commandCenter.skipForwardCommand.preferredIntervals = [
-            NSNumber(value: skipForwardInterval)
-        ]
-        commandCenter.skipForwardCommand.addTarget { _ in
-            handler(.skipForward(skipForwardInterval))
-            return .success
+        if skipForwardInterval > 0 {
+            commandCenter.skipForwardCommand.isEnabled = true
+            commandCenter.skipForwardCommand.preferredIntervals = [
+                NSNumber(value: skipForwardInterval)
+            ]
+            commandCenter.skipForwardCommand.addTarget { _ in
+                handler(.skipForward(skipForwardInterval))
+                return .success
+            }
+        } else {
+            commandCenter.skipForwardCommand.isEnabled = false
         }
 
-        commandCenter.skipBackwardCommand.isEnabled = true
-        commandCenter.skipBackwardCommand.preferredIntervals = [
-            NSNumber(value: skipBackwardInterval)
-        ]
-        commandCenter.skipBackwardCommand.addTarget { _ in
-            handler(.skipBackward(skipBackwardInterval))
-            return .success
+        if skipBackwardInterval > 0 {
+            commandCenter.skipBackwardCommand.isEnabled = true
+            commandCenter.skipBackwardCommand.preferredIntervals = [
+                NSNumber(value: skipBackwardInterval)
+            ]
+            commandCenter.skipBackwardCommand.addTarget { _ in
+                handler(.skipBackward(skipBackwardInterval))
+                return .success
+            }
+        } else {
+            commandCenter.skipBackwardCommand.isEnabled = false
         }
 
         commandCenter.changePlaybackPositionCommand.isEnabled = supportsChangePlaybackPosition
@@ -147,8 +157,13 @@ public final class MediaNowPlayingPresenter: NowPlayingPresenting {
 
         removeAllTargets(from: commandCenter)
 
-        commandCenter.nextTrackCommand.isEnabled = true
-        commandCenter.previousTrackCommand.isEnabled = true
+        commandCenter.skipForwardCommand.isEnabled = false
+        commandCenter.skipBackwardCommand.isEnabled = false
+        commandCenter.changePlaybackPositionCommand.isEnabled = false
+        commandCenter.nextTrackCommand.isEnabled = false
+        commandCenter.previousTrackCommand.isEnabled = false
+        commandCenter.seekForwardCommand.isEnabled = false
+        commandCenter.seekBackwardCommand.isEnabled = false
     }
 
     private func removeAllTargets(from commandCenter: MPRemoteCommandCenter) {
@@ -161,6 +176,8 @@ public final class MediaNowPlayingPresenter: NowPlayingPresenting {
         commandCenter.changePlaybackRateCommand.removeTarget(nil)
         commandCenter.nextTrackCommand.removeTarget(nil)
         commandCenter.previousTrackCommand.removeTarget(nil)
+        commandCenter.seekForwardCommand.removeTarget(nil)
+        commandCenter.seekBackwardCommand.removeTarget(nil)
     }
 
     #if os(iOS)

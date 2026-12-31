@@ -22,6 +22,9 @@ struct MediaGridInfoSidebar: View {
 
     @Environment(MediaViewModel.self) private var mediaViewModel: MediaViewModel
     @Environment(\.colorScheme) private var colorScheme
+    #if os(iOS)
+    @Environment(\.searchAndLinkBookAction) private var searchAndLinkBookAction
+    #endif
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
@@ -185,6 +188,7 @@ struct MediaGridInfoSidebar: View {
             macMediaInfoSection
             macSyncHistorySection
             #else
+            iosSearchAndLinkPrompt
             iosMoreLikeThisSection
             descriptionSection
             iosBookInfoSection
@@ -197,6 +201,50 @@ struct MediaGridInfoSidebar: View {
         .padding(.top, 18)
         .padding(.bottom, 24)
     }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var iosSearchAndLinkPrompt: some View {
+        let missingCover =
+            mediaViewModel.coverImage(for: currentItem, variant: .standard) == nil
+            && mediaViewModel.coverImage(for: currentItem, variant: .audioSquare) == nil
+        let missingDescription =
+            (currentItem.description ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
+        if mediaViewModel.isServerBook(currentItem.id),
+            let searchAndLinkBookAction,
+            missingCover || missingDescription
+        {
+            let theme = InkAmpAppTheme.resolve(for: colorScheme)
+            BookDetailCard("Missing Details", systemImage: "magnifyingglass") {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Missing cover or book details?")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("Search to link cover art, synopsis, and series info.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        searchAndLinkBookAction(currentItem.id)
+                    } label: {
+                        Text("Search & Link")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.onAccentLabel)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(theme.accent)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+    #endif
 
     #if os(macOS)
     private var macHeroSection: some View {

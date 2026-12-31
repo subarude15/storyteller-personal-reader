@@ -124,4 +124,36 @@ struct PodcastShelfPrunePolicyTests {
         #expect(ids.contains("bare-5"))
         #expect(!ids.contains("bare-0"))
     }
+
+    @Test("coverURL decodes cleanly from legacy JSON and round-trips")
+    func coverURLBackwardCompatibilityAndRoundTrip() throws {
+        let legacyJSON = """
+        {
+          "episodeID": "ep-legacy",
+          "title": "Legacy Episode",
+          "localFileName": "audio.mp3",
+          "downloadedAt": "2026-12-19T10:00:00Z"
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let legacy = try decoder.decode(PodcastDownloadRecord.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.episodeID == "ep-legacy")
+        #expect(legacy.coverURL == nil)
+
+        let artURL = try #require(URL(string: "https://cdn.example.com/show.jpg"))
+        let withArt = PodcastDownloadRecord(
+            episodeID: "ep-art",
+            title: "Episode with Art",
+            showTitle: "Show",
+            coverURL: artURL,
+            localFileName: "audio.mp3",
+            downloadedAt: now
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(withArt)
+        let decoded = try decoder.decode(PodcastDownloadRecord.self, from: data)
+        #expect(decoded.coverURL == artURL)
+    }
 }

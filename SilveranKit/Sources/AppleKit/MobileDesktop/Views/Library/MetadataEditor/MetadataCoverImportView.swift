@@ -3,6 +3,8 @@ import SwiftUI
 
 #if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
 #endif
 
 extension CoverProvider {
@@ -32,6 +34,7 @@ struct MetadataCoverImportView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var hardcoverVM = HardcoverImportViewModel()
+    @State private var searchQuery = ""
     @State private var tokenHelpPresented = false
     @State private var isSearchingItunes = false
     @State private var isSearchingHardcover = false
@@ -94,6 +97,8 @@ struct MetadataCoverImportView: View {
             header
             Divider()
             tokenSection
+            Divider()
+            searchBar
             Divider()
             if isCompactIOS {
                 compactCoverBrowser
@@ -240,6 +245,28 @@ struct MetadataCoverImportView: View {
             .disabled(isSearchingItunes || isSearchingHardcover)
         }
         .padding(12)
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            TextField("Search title, author, or ISBN", text: $searchQuery)
+                .textFieldStyle(.roundedBorder)
+                .submitLabel(.search)
+                .onSubmit {
+                    Task { await loadInitialCandidates(force: true) }
+                }
+            Button("Search") {
+                Task { await loadInitialCandidates(force: true) }
+            }
+            .buttonStyle(.bordered)
+            .disabled(
+                searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || isSearchingItunes
+                    || isSearchingHardcover
+            )
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder
@@ -839,12 +866,10 @@ struct MetadataCoverImportView: View {
                     .lineLimit(1)
             }
             Spacer()
-            #if !os(iOS)
             Button("Cancel") {
                 dismiss()
             }
             .keyboardShortcut(.cancelAction)
-            #endif
 
             Button("Apply Selected Covers") {
                 Task {
@@ -907,7 +932,13 @@ struct MetadataCoverImportView: View {
     }
 
     private func loadInitialCandidates(force: Bool = false) async {
-        guard book != nil else { return }
+        guard let book else { return }
+        if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            searchQuery = BookLookupService.cleanDefaultQuery(
+                title: book.title,
+                author: book.authors.first,
+            )
+        }
         await hardcoverVM.loadToken()
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await searchItunesCovers(force: force) }
@@ -926,11 +957,34 @@ struct MetadataCoverImportView: View {
         if !force, itunesCandidates.values.contains(where: { !$0.isEmpty }) { return }
         isSearchingItunes = true
         defer { isSearchingItunes = false }
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            let candidates = try await CoverSearch.apple(
-                title: book.title,
-                author: book.authors.first,
-            )
+            let candidates: [CoverCandidate]
+            if !trimmed.isEmpty {
+                let results = try await ITunesSearchActor.search(query: trimmed)
+                candidates = CoverSearch.dedupedByURL(
+                    results.map { result in
+                        let resolution = CoverSearch.inferredResolution(from: result.hiresUrl)
+                        return CoverCandidate(
+                            id: "apple-\(result.id)",
+                            provider: .apple,
+                            mediaKind: result.mediaType == "audiobook" ? .audiobook : .ebook,
+                            url: result.hiresUrl,
+                            title: result.title,
+                            subtitle: result.artist,
+                            width: resolution?.width,
+                            height: resolution?.height,
+                            language: nil,
+                            format: result.mediaType,
+                        )
+                    }
+                )
+            } else {
+                candidates = try await CoverSearch.apple(
+                    title: book.title,
+                    author: book.authors.first,
+                )
+            }
             itunesCandidates = grouped(candidates)
         } catch {
             errorMessage = "iTunes cover search failed: \(error.localizedDescription)"
@@ -950,7 +1004,12 @@ struct MetadataCoverImportView: View {
         if !force, hardcoverCandidates.values.contains(where: { !$0.isEmpty }) { return }
         isSearchingHardcover = true
         defer { isSearchingHardcover = false }
-        hardcoverVM.prefill(title: book.title, author: book.authors.first)
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            hardcoverVM.searchQuery = trimmed
+        } else {
+            hardcoverVM.prefill(title: book.title, author: book.authors.first)
+        }
         await hardcoverVM.search()
 
         // Goes through the view model rather than CoverSearch.hardcover so the work details stay
@@ -1183,6 +1242,12 @@ struct MetadataCoverImportView: View {
             return nil
         }
         return "\(rep.pixelsWide) x \(rep.pixelsHigh)"
+        #elseif canImport(UIKit)
+        let state = mediaViewModel.coverState(for: metadata, variant: scope.variant)
+        guard let cgImage = state.cgImage else {
+            return nil
+        }
+        return "\(cgImage.width) x \(cgImage.height)"
         #else
         return nil
         #endif
@@ -1241,6 +1306,16 @@ struct MetadataCoverImportView: View {
             return nil
         }
         return "\(rep.pixelsWide) x \(rep.pixelsHigh)"
+        #elseif canImport(UIKit)
+        guard let image = UIImage(data: data) else {
+            return nil
+        }
+        if let cgImage = image.cgImage {
+            return "\(cgImage.width) x \(cgImage.height)"
+        }
+        let width = Int((image.size.width * image.scale).rounded())
+        let height = Int((image.size.height * image.scale).rounded())
+        return width > 0 && height > 0 ? "\(width) x \(height)" : nil
         #else
         return nil
         #endif
@@ -1257,6 +1332,10 @@ struct MetadataCoverImportView: View {
         #if canImport(AppKit)
         if let nsImage = NSImage(data: data) {
             return Image(nsImage: nsImage)
+        }
+        #elseif canImport(UIKit)
+        if let uiImage = UIImage(data: data) {
+            return Image(uiImage: uiImage)
         }
         #endif
         return Image(systemName: "photo")
