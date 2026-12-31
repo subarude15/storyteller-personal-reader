@@ -104,6 +104,7 @@ public final class PodcastDownloadStore {
         episodeID: String,
         title: String,
         showTitle: String?,
+        coverURL: URL? = nil,
         feedURL: URL?,
         remoteAudioURL: URL?,
         durationSeconds: TimeInterval?
@@ -112,6 +113,9 @@ public final class PodcastDownloadStore {
         Self.savePendingPins(pendingPins)
         if let index = records.firstIndex(where: { $0.episodeID == episodeID }) {
             records[index].isPinned = true
+            if records[index].coverURL == nil, let coverURL {
+                records[index].coverURL = coverURL
+            }
             persistLedger()
             // Already on disk: if Original only, kick Clean so Keep matches queue UX.
             if records[index].adStripState != .clean,
@@ -128,6 +132,7 @@ public final class PodcastDownloadStore {
             episodeID: episodeID,
             title: title,
             showTitle: showTitle,
+            coverURL: coverURL,
             feedURL: feedURL,
             remoteAudioURL: remoteAudioURL,
             durationSeconds: durationSeconds,
@@ -181,6 +186,7 @@ public final class PodcastDownloadStore {
         episodeID: String,
         title: String,
         showTitle: String?,
+        coverURL: URL? = nil,
         feedURL: URL?,
         remoteAudioURL: URL,
         durationSeconds: TimeInterval?,
@@ -188,13 +194,21 @@ public final class PodcastDownloadStore {
     ) {
         guard downloadTasks[episodeID] == nil else { return }
         if isDownloaded(episodeID) {
-            if intent == .clean,
-                let index = records.firstIndex(where: { $0.episodeID == episodeID }),
-                records[index].adStripState != .clean
-            {
-                records[index].wantsClean = true
-                persistLedger()
-                Task { await runCleanPipeline(episodeID: episodeID) }
+            if let index = records.firstIndex(where: { $0.episodeID == episodeID }) {
+                var changed = false
+                if records[index].coverURL == nil, let coverURL {
+                    records[index].coverURL = coverURL
+                    changed = true
+                }
+                if intent == .clean, records[index].adStripState != .clean {
+                    records[index].wantsClean = true
+                    persistLedger()
+                    Task { await runCleanPipeline(episodeID: episodeID) }
+                    return
+                }
+                if changed {
+                    persistLedger()
+                }
             }
             return
         }
@@ -205,6 +219,7 @@ public final class PodcastDownloadStore {
                 episodeID: episodeID,
                 title: title,
                 showTitle: showTitle,
+                coverURL: coverURL,
                 feedURL: feedURL,
                 remoteAudioURL: remoteAudioURL,
                 durationSeconds: durationSeconds,
@@ -276,6 +291,7 @@ public final class PodcastDownloadStore {
         episodeID: String,
         title: String,
         showTitle: String?,
+        coverURL: URL? = nil,
         feedURL: URL?,
         remoteAudioURL: URL,
         durationSeconds: TimeInterval?,
@@ -303,6 +319,7 @@ public final class PodcastDownloadStore {
                 episodeID: episodeID,
                 title: title,
                 showTitle: showTitle,
+                coverURL: coverURL,
                 feedURL: feedURL,
                 remoteAudioURL: remoteAudioURL,
                 localFileName: fileName,
@@ -316,6 +333,7 @@ public final class PodcastDownloadStore {
             )
             if let index = records.firstIndex(where: { $0.episodeID == episodeID }) {
                 var merged = record
+                merged.coverURL = coverURL ?? records[index].coverURL
                 merged.isPinned = records[index].isPinned || pendingPins.contains(episodeID)
                 merged.positionSeconds = records[index].positionSeconds
                 merged.lastPlayedAt = records[index].lastPlayedAt

@@ -328,4 +328,64 @@ struct PhysicalBookTests {
         let decodedLegacy = try StatsSyncMerge.decodeDescription(legacyJSON)
         #expect(decodedLegacy.deletedSessionIDs.isEmpty)
     }
+
+    @Test func physicalRecordDecodesLegacyJSONAndRoundTripsRichMetadata() throws {
+        let bookID = UUID()
+        let legacyJSON = """
+        {
+          "id": "\(bookID.uuidString)",
+          "title": "The Passage",
+          "authors": ["Justin Cronin"],
+          "currentPage": 120,
+          "status": "reading",
+          "createdAt": "2026-12-18T12:00:00Z",
+          "updatedAt": "2026-12-19T12:00:00Z"
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let legacy = try decoder.decode(PhysicalBookRecord.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.id == bookID)
+        #expect(legacy.subtitle == nil)
+        #expect(legacy.bookDescription == nil)
+        #expect(legacy.seriesName == nil)
+        #expect(legacy.seriesPosition == nil)
+        #expect(legacy.publishYear == nil)
+        #expect(legacy.seriesDisplay == nil)
+
+        let rich = PhysicalBookRecord(
+            id: bookID,
+            title: "The Passage",
+            subtitle: "A Novel",
+            authors: ["Justin Cronin"],
+            coverURL: "https://covers.example.com/passage.jpg",
+            isbn: "9780345504968",
+            bookDescription: "An epic thriller.",
+            seriesName: "The Passage Trilogy",
+            seriesPosition: "1",
+            publishYear: 2010,
+            totalPages: 766,
+            currentPage: 120,
+            status: .reading,
+            createdAt: date(2026, 12, 18, 12, 0),
+            updatedAt: date(2026, 12, 19, 13, 0)
+        )
+        #expect(rich.seriesDisplay == "The Passage Trilogy #1")
+
+        let doc = InkampPhysicalSyncDocument(
+            updatedAt: date(2026, 12, 19, 13, 0),
+            books: [rich],
+            sessions: []
+        )
+        let encoded = try PhysicalBookSyncMerge.encodeDescription(doc)
+        let decoded = try PhysicalBookSyncMerge.decodeDescription(encoded)
+        #expect(decoded.books.count == 1)
+        let roundTripped = decoded.books[0]
+        #expect(roundTripped.subtitle == "A Novel")
+        #expect(roundTripped.bookDescription == "An epic thriller.")
+        #expect(roundTripped.seriesName == "The Passage Trilogy")
+        #expect(roundTripped.seriesPosition == "1")
+        #expect(roundTripped.publishYear == 2010)
+        #expect(roundTripped.seriesDisplay == "The Passage Trilogy #1")
+    }
 }

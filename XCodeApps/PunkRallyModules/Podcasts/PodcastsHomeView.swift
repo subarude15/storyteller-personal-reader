@@ -1021,6 +1021,7 @@ struct EpisodeRow: View {
                         episodeID: episode.id,
                         title: episode.title,
                         showTitle: episode.showTitle,
+                        coverURL: episode.coverURL,
                         feedURL: showFeedURL,
                         remoteAudioURL: episode.audioURL,
                         durationSeconds: episode.durationSeconds
@@ -1073,6 +1074,7 @@ struct EpisodeRow: View {
             episodeID: episode.id,
             title: episode.title,
             showTitle: episode.showTitle,
+            coverURL: episode.coverURL,
             feedURL: showFeedURL,
             remoteAudioURL: audioURL,
             durationSeconds: episode.durationSeconds,

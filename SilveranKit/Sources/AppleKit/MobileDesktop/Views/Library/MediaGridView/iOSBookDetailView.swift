@@ -7,8 +7,10 @@ struct iOSBookDetailView: View {
     let mediaKind: MediaKind
 
     @Environment(MediaViewModel.self) private var mediaViewModel
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismissDetail
     @Environment(\.editMetadataAction) private var editMetadataAction
+    @Environment(\.searchAndLinkBookAction) private var searchAndLinkBookAction
     @State private var selectedStatusName: String?
     @State private var isUpdatingStatus = false
     @State private var showOfflineError = false
@@ -37,7 +39,7 @@ struct iOSBookDetailView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarColorScheme(colorScheme, for: .navigationBar)
         .navigationBarBackButtonHidden(isShowingRelatedBook)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -55,6 +57,7 @@ struct iOSBookDetailView: View {
                 selectedStatusName: $selectedStatusName,
                 isUpdatingStatus: $isUpdatingStatus,
                 showOfflineError: $showOfflineError,
+                searchAndLinkBookAction: searchAndLinkBookAction,
                 editMetadataAction: editMetadataAction,
                 onDeleted: {
                     showingOptionsSheet = false
@@ -103,6 +106,7 @@ private struct BookOptionsSheet: View {
     @Binding var selectedStatusName: String?
     @Binding var isUpdatingStatus: Bool
     @Binding var showOfflineError: Bool
+    let searchAndLinkBookAction: BookSearchAndLinkAction?
     let editMetadataAction: MetadataEditorAction?
     let onDeleted: () -> Void
 
@@ -145,6 +149,18 @@ private struct BookOptionsSheet: View {
                             Text(selectedStatusName ?? "-")
                                 .foregroundStyle(.secondary)
                         }
+                    }
+                }
+
+                if mediaViewModel.isServerBook(item.id), let searchAndLinkBookAction {
+                    Button {
+                        dismiss()
+                        Task { @MainActor in
+                            await Task.yield()
+                            searchAndLinkBookAction(item.id)
+                        }
+                    } label: {
+                        Label("Search & Link Cover & Details…", systemImage: "magnifyingglass")
                     }
                 }
 

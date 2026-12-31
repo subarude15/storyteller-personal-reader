@@ -145,9 +145,10 @@ struct AddPhysicalBookSheet: View {
             if isSearching {
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text("Searching Open Library & Hardcover…")
+                    Text("Searching Open Library, Apple Books & Audnexus…")
                         .font(.caption)
                         .foregroundStyle(chrome.textMuted)
+                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let searchError {
@@ -234,6 +235,13 @@ struct AddPhysicalBookSheet: View {
                         .lineLimit(1)
                 }
 
+                if let series = item.seriesDisplay {
+                    Text(series)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(PunkRallyTheme.Accent.primary)
+                        .lineLimit(1)
+                }
+
                 HStack(spacing: 8) {
                     if let pages = item.totalPages {
                         Text("\(pages) pages")
@@ -269,25 +277,47 @@ struct AddPhysicalBookSheet: View {
     private func confirmSelectedView(_ result: PhysicalBookSearchResult) -> some View {
         Form {
             Section {
-                HStack(spacing: 14) {
-                    PhysicalBookCoverView(coverURL: result.coverURL, width: 64, height: 96)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(result.title)
-                            .font(.headline)
-                        if let author = result.authorLine {
-                            Text(author)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        if isEnriching {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text("Checking edition page count…")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 14) {
+                        PhysicalBookCoverView(coverURL: result.coverURL, width: 64, height: 96)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(result.title)
+                                .font(.headline)
+                            if let subtitle = result.subtitle, !subtitle.isEmpty {
+                                Text(subtitle)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            if let author = result.authorLine {
+                                Text(author)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let series = result.seriesDisplay {
+                                Text(series)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(PunkRallyTheme.Accent.primary)
+                            }
+                            if isEnriching {
+                                HStack(spacing: 6) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Loading full details…")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
+                    }
+
+                    if let desc = result.bookDescription,
+                        !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    {
+                        Text(BookDescriptionText.attributed(from: desc))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
                     }
                 }
                 .padding(.vertical, 4)
@@ -414,18 +444,16 @@ struct AddPhysicalBookSheet: View {
         authorsText = item.authorLine ?? ""
         totalPagesText = item.totalPages.map(String.init) ?? ""
         currentPageText = ""
-        if item.totalPages == nil && item.hardcoverID != nil {
-            isEnriching = true
-            Task {
-                let enriched = await PhysicalBookSearchService.enrichIfNeeded(item)
-                if selectedResult?.id == item.id {
-                    selectedResult = enriched
-                    if totalPagesText.isEmpty, let pages = enriched.totalPages {
-                        totalPagesText = String(pages)
-                    }
+        isEnriching = true
+        Task {
+            let enriched = await PhysicalBookSearchService.enrichIfNeeded(item)
+            if selectedResult?.id == item.id {
+                selectedResult = enriched
+                if totalPagesText.isEmpty, let pages = enriched.totalPages {
+                    totalPagesText = String(pages)
                 }
-                isEnriching = false
             }
+            isEnriching = false
         }
     }
 
@@ -445,11 +473,16 @@ struct AddPhysicalBookSheet: View {
 
         let created = PhysicalBookStore.shared.addBook(
             title: titleText,
+            subtitle: result?.subtitle,
             authors: parsedAuthors,
             coverURL: result?.coverURL,
             isbn: result?.isbn,
             openLibraryKey: result?.openLibraryKey,
             hardcoverID: result?.hardcoverID,
+            bookDescription: result?.bookDescription,
+            seriesName: result?.seriesName,
+            seriesPosition: result?.seriesPosition,
+            publishYear: result?.publishYear,
             totalPages: totalPages,
             currentPage: currentPage,
             status: status

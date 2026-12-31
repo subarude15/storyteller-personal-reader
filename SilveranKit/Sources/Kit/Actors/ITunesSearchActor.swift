@@ -7,6 +7,34 @@ public struct ITunesCoverResult: Sendable, Identifiable {
     public let mediaType: String
     public let thumbnailUrl: URL
     public let artworkUrls: [URL]
+    public let description: String?
+    public let genres: [String]
+    public let releaseDate: String?
+    public let rating: Double?
+
+    public init(
+        id: String,
+        title: String,
+        artist: String,
+        mediaType: String,
+        thumbnailUrl: URL,
+        artworkUrls: [URL],
+        description: String? = nil,
+        genres: [String] = [],
+        releaseDate: String? = nil,
+        rating: Double? = nil,
+    ) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.mediaType = mediaType
+        self.thumbnailUrl = thumbnailUrl
+        self.artworkUrls = artworkUrls
+        self.description = description
+        self.genres = genres
+        self.releaseDate = releaseDate
+        self.rating = rating
+    }
 
     public var hiresUrl: URL {
         artworkUrls.first ?? thumbnailUrl
@@ -24,6 +52,11 @@ public enum ITunesSearchActor {
             let artistName: String?
             let artworkUrl100: String?
             let wrapperType: String?
+            let description: String?
+            let genres: [String]?
+            let primaryGenreName: String?
+            let releaseDate: String?
+            let averageUserRating: Double?
         }
     }
 
@@ -32,14 +65,22 @@ public enum ITunesSearchActor {
         author: String?,
     ) async throws -> [ITunesCoverResult] {
         let query = [title, author].compactMap { $0 }.joined(separator: " ")
+        return try await search(query: query)
+    }
+
+    public static func search(query rawQuery: String) async throws -> [ITunesCoverResult] {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
 
         async let ebookResults = fetchResults(query: query, entity: "ebook")
         async let audiobookResults = fetchResults(query: query, entity: "audiobook")
 
-        let ebooks = (try? await ebookResults) ?? []
-        let audiobooks = (try? await audiobookResults) ?? []
-        return ebooks + audiobooks
+        let ebooks = try? await ebookResults
+        let audiobooks = try? await audiobookResults
+        if ebooks == nil && audiobooks == nil {
+            throw HTTPRequestError.malformedResponse
+        }
+        return (ebooks ?? []) + (audiobooks ?? [])
     }
 
     private static func fetchResults(
@@ -67,6 +108,11 @@ public enum ITunesSearchActor {
             let artworkUrls = artworkUrlCandidates(from: artworkUrl100)
             guard let thumbnailUrl = artworkUrls.last else { return nil }
 
+            var genres = result.genres ?? []
+            if genres.isEmpty, let primary = result.primaryGenreName {
+                genres = [primary]
+            }
+
             return ITunesCoverResult(
                 id: "\(entity)-\(artworkUrl100)",
                 title: title,
@@ -74,6 +120,10 @@ public enum ITunesSearchActor {
                 mediaType: entity,
                 thumbnailUrl: thumbnailUrl,
                 artworkUrls: artworkUrls,
+                description: result.description,
+                genres: genres,
+                releaseDate: result.releaseDate,
+                rating: result.averageUserRating,
             )
         }
     }
